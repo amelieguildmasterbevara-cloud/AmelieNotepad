@@ -1,5 +1,6 @@
 import os
 import sys
+import json
 import glob
 import socket
 import threading
@@ -7,8 +8,58 @@ import datetime
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
-
 APP_PORT = 47891
+
+THEMES = {
+    "midnight_cyan": {
+        "label": "Midnight Cyan",
+        "bg_main": "#0b1118",
+        "bg_panel": "#0f1722",
+        "bg_input": "#142030",
+        "border": "#2ad4eb",
+        "gutter_bg": "#0f1722",
+        "gutter_divider": "#172638",
+        "accent": "#38e8ff",
+        "text_fg": "#e2eef8",
+        "muted_fg": "#5c768a",
+        "highlight_bg": "#38e8ff",
+        "highlight_fg": "#06101a",
+        "marker_row_bg": "#102838",
+        "search_hit_bg": "#1d4ed8",
+        "search_hit_fg": "#ffffff",
+        "search_active_bg": "#f59e0b",
+        "search_active_fg": "#06101a",
+        "pill_active_fg": "#06101a",
+        "status_ok_fg": "#38e8ff",
+        "editor_font": ("Consolas", 11),
+        "gutter_font": ("Consolas", 11),
+        "line_spacing": 1,
+    },
+    "warm_beech": {
+        "label": "Warm Beech",
+        "bg_main": "#f4efe6",
+        "bg_panel": "#e7dece",
+        "bg_input": "#ddd1bc",
+        "border": "#bfa988",
+        "gutter_bg": "#eef0f2",
+        "gutter_divider": "#cfd6de",
+        "accent": "#8c3d08",
+        "text_fg": "#1e1812",
+        "muted_fg": "#6b7685",
+        "highlight_bg": "#9c470c",
+        "highlight_fg": "#fffdf9",
+        "marker_row_bg": "#e4ebf2",
+        "search_hit_bg": "#d8be92",
+        "search_hit_fg": "#1e1812",
+        "search_active_bg": "#7c2d12",
+        "search_active_fg": "#fffdf9",
+        "pill_active_fg": "#fffdf9",
+        "status_ok_fg": "#1f6e3d",
+        "editor_font": ("Cascadia Mono", 12),
+        "gutter_font": ("Cascadia Mono", 11),
+        "line_spacing": 3,
+    },
+}
 
 
 def get_app_dir():
@@ -25,6 +76,13 @@ def get_resource_dir():
 
 def forward_to_existing_instance(filepath):
     try:
+        # This process was just started by the user's double-click, so Windows lets it
+        # hand foreground rights to the already-running notepad (like Notepad++ does).
+        import ctypes
+        ctypes.windll.user32.AllowSetForegroundWindow(0xFFFFFFFF)  # ASFW_ANY
+    except Exception:
+        pass
+    try:
         with socket.create_connection(("127.0.0.1", APP_PORT), timeout=0.35) as sock:
             payload = filepath if filepath else "__FOCUS__"
             sock.sendall(payload.encode("utf-8"))
@@ -39,7 +97,14 @@ class AmelieNotepad:
         self.app_dir = get_app_dir()
         self.res_dir = get_resource_dir()
         self.backup_dir = os.path.join(self.app_dir, "Backups")
+        self.settings_path = os.path.join(self.app_dir, "AmelieNotepad_settings.json")
         os.makedirs(self.backup_dir, exist_ok=True)
+
+        self.settings = self._load_settings()
+        self.current_theme_key = self.settings.get("theme", "midnight_cyan")
+        if self.current_theme_key not in THEMES:
+            self.current_theme_key = "midnight_cyan"
+        self.always_on_top = bool(self.settings.get("always_on_top", True))
 
         self.current_file = None
         self.saved_lines = []
@@ -52,31 +117,24 @@ class AmelieNotepad:
         self.drag_scroll_job = None
         self.search_matches = []
         self.current_match_idx = -1
-
-        self.bg_main = "#0b1118"
-        self.bg_panel = "#0f1722"
-        self.bg_input = "#142030"
-        self.border_cyan = "#2ad4eb"
-        self.accent_cyan = "#38e8ff"
-        self.text_fg = "#e2eef8"
-        self.muted_fg = "#5c768a"
-        self.highlight_bg = "#38e8ff"
-        self.highlight_fg = "#06101a"
-        self.marker_row_bg = "#102838"
+        self._topmost_guard_job = None
 
         self.editor_font = ("Consolas", 11)
+        self.gutter_font = ("Consolas", 11)
         self.ui_font = ("Segoe UI", 9)
         self.ui_font_bold = ("Segoe UI", 9, "bold")
 
         self.root.title("AmelieNotepad")
         self.root.geometry("980x660")
         self.root.minsize(640, 400)
-        self.root.configure(bg=self.bg_main)
 
         self._apply_window_icons()
         self._build_ui()
+        self._apply_theme(self.current_theme_key, save=False)
+        self._apply_topmost(self.always_on_top, save=False)
         self._bind_events()
         self._start_ipc_server()
+        self._schedule_topmost_guard()
 
         if initial_file and os.path.isfile(initial_file):
             self.load_file(initial_file, skip_switch_save=True)
@@ -85,6 +143,44 @@ class AmelieNotepad:
             self._update_title()
             self._redraw_gutter()
             self._update_cursor_status()
+
+    def _load_settings(self):
+        try:
+            if os.path.isfile(self.settings_path):
+                with open(self.settings_path, "r", encoding="utf-8") as f:
+                    return json.load(f)
+        except Exception:
+            pass
+        return {}
+
+    def _save_settings(self):
+        try:
+            data = {
+                "theme": self.current_theme_key,
+                "always_on_top": self.always_on_top,
+            }
+            with open(self.settings_path, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+        except Exception:
+            pass
+
+    @property
+    def theme(self):
+        return THEMES[self.current_theme_key]
+
+    def _resolve_font(self, preferred_font):
+        family, size = preferred_font
+        try:
+            import tkinter.font as tkfont
+            available = {f.lower() for f in tkfont.families(self.root)}
+            if family.lower() in available:
+                return (family, size)
+            for fallback in ("Cascadia Code", "Segoe UI", "Consolas"):
+                if fallback.lower() in available:
+                    return (fallback, size)
+        except Exception:
+            pass
+        return ("Consolas", size)
 
     def _apply_window_icons(self):
         ico_path = os.path.join(self.res_dir, "AmelieNotepad.ico")
@@ -101,9 +197,7 @@ class AmelieNotepad:
                 pass
             try:
                 import ctypes
-                hwnd = ctypes.windll.user32.GetParent(self.root.winfo_id())
-                if not hwnd:
-                    hwnd = self.root.winfo_id()
+                hwnd = self._get_top_hwnd()
                 IMAGE_ICON = 1
                 LR_LOADFROMFILE = 0x00000010
                 WM_SETICON = 0x0080
@@ -129,105 +223,149 @@ class AmelieNotepad:
             except Exception:
                 pass
 
+    def _get_top_hwnd(self):
+        try:
+            import ctypes
+            wid = self.root.winfo_id()
+            GA_ROOT = 2
+            top = ctypes.windll.user32.GetAncestor(wid, GA_ROOT)
+            if top:
+                return top
+            parent = ctypes.windll.user32.GetParent(wid)
+            return parent if parent else wid
+        except Exception:
+            return self.root.winfo_id()
+
     def _build_ui(self):
-        self.top_bar = tk.Frame(self.root, bg=self.bg_panel, height=34)
+        t = self.theme
+
+        self.top_bar = tk.Frame(self.root, bg=t["bg_panel"], height=34)
         self.top_bar.pack(side=tk.TOP, fill=tk.X)
         self.top_bar.pack_propagate(False)
 
-        tk.Frame(self.root, bg=self.border_cyan, height=1).pack(side=tk.TOP, fill=tk.X)
+        self.top_border = tk.Frame(self.root, bg=t["border"], height=1)
+        self.top_border.pack(side=tk.TOP, fill=tk.X)
 
         btn_style = {
-            "bg": self.bg_panel,
-            "fg": self.text_fg,
-            "activebackground": self.bg_input,
-            "activeforeground": self.accent_cyan,
+            "bg": t["bg_panel"],
+            "fg": t["text_fg"],
+            "activebackground": t["bg_input"],
+            "activeforeground": t["accent"],
             "bd": 0,
-            "padx": 10,
+            "padx": 9,
             "pady": 4,
             "font": self.ui_font,
             "cursor": "hand2",
         }
 
-        tk.Button(self.top_bar, text="Open", command=self.open_file_dialog, **btn_style).pack(side=tk.LEFT, padx=(6, 2))
-        tk.Button(self.top_bar, text="Save (Ctrl+S)", command=self.save_file, **btn_style).pack(side=tk.LEFT, padx=2)
-        tk.Button(self.top_bar, text="Search (Ctrl+F)", command=self.toggle_search, **btn_style).pack(side=tk.LEFT, padx=2)
-        tk.Button(self.top_bar, text="Go To (Ctrl+G)", command=self.toggle_goto, **btn_style).pack(side=tk.LEFT, padx=2)
+        self.top_buttons = []
+        for label, cmd, pad in [
+            ("Open", self.open_file_dialog, (6, 2)),
+            ("Save (Ctrl+S)", self.save_file, 2),
+            ("Search (Ctrl+F)", self.toggle_search, 2),
+            ("Go To (Ctrl+G)", self.toggle_goto, 2),
+        ]:
+            b = tk.Button(self.top_bar, text=label, command=cmd, **btn_style)
+            b.pack(side=tk.LEFT, padx=pad)
+            self.top_buttons.append(b)
+
+        self.pin_btn = tk.Button(self.top_bar, text="Pin: ON", command=self.toggle_topmost, **btn_style)
+        self.pin_btn.pack(side=tk.LEFT, padx=2)
+
+        self.theme_btn = tk.Button(self.top_bar, text="Theme: Midnight Cyan", command=self.toggle_theme, **btn_style)
+        self.theme_btn.pack(side=tk.LEFT, padx=2)
 
         self.top_hint = tk.Label(
             self.top_bar,
-            text="Ready | Ctrl+Q: Word | Ctrl+E: Function | Auto-saves on exit",
-            bg=self.bg_panel,
-            fg=self.muted_fg,
+            text="Ready | Ctrl+Q: Word | Ctrl+E: Function | Ctrl+T: Pin",
+            bg=t["bg_panel"],
+            fg=t["muted_fg"],
             font=self.ui_font,
         )
         self.top_hint.pack(side=tk.RIGHT, padx=10)
 
-        self.search_bar = tk.Frame(self.root, bg=self.bg_panel)
-        self.search_border = tk.Frame(self.root, bg=self.border_cyan, height=1)
+        self.search_bar = tk.Frame(self.root, bg=t["bg_panel"])
+        self.search_border = tk.Frame(self.root, bg=t["border"], height=1)
 
-        tk.Label(self.search_bar, text="Find:", bg=self.bg_panel, fg=self.accent_cyan, font=self.ui_font_bold).pack(
-            side=tk.LEFT, padx=(10, 4), pady=4
-        )
+        self.search_lbl = tk.Label(self.search_bar, text="Find:", bg=t["bg_panel"], fg=t["accent"], font=self.ui_font_bold)
+        self.search_lbl.pack(side=tk.LEFT, padx=(10, 4), pady=4)
+
         self.search_var = tk.StringVar()
         self.search_entry = tk.Entry(
             self.search_bar,
             textvariable=self.search_var,
-            bg=self.bg_input,
-            fg=self.text_fg,
-            insertbackground=self.accent_cyan,
+            bg=t["bg_input"],
+            fg=t["text_fg"],
+            insertbackground=t["accent"],
+            selectbackground=t["highlight_bg"],
+            selectforeground=t["highlight_fg"],
             relief=tk.FLAT,
             font=self.ui_font,
             width=26,
         )
         self.search_entry.pack(side=tk.LEFT, padx=4, pady=4, ipady=2)
 
-        tk.Button(self.search_bar, text="Prev", command=self.prev_match, **btn_style).pack(side=tk.LEFT, padx=1)
-        tk.Button(self.search_bar, text="Next", command=self.next_match, **btn_style).pack(side=tk.LEFT, padx=1)
+        self.search_prev_btn = tk.Button(self.search_bar, text="Prev", command=self.prev_match, **btn_style)
+        self.search_prev_btn.pack(side=tk.LEFT, padx=1)
+
+        self.search_next_btn = tk.Button(self.search_bar, text="Next", command=self.next_match, **btn_style)
+        self.search_next_btn.pack(side=tk.LEFT, padx=1)
 
         self.search_count_lbl = tk.Label(
-            self.search_bar, text="0 matches", bg=self.bg_panel, fg=self.muted_fg, font=self.ui_font
+            self.search_bar, text="0 matches", bg=t["bg_panel"], fg=t["muted_fg"], font=self.ui_font
         )
         self.search_count_lbl.pack(side=tk.LEFT, padx=6)
 
-        self.search_pills_frame = tk.Frame(self.search_bar, bg=self.bg_panel)
+        self.search_pills_frame = tk.Frame(self.search_bar, bg=t["bg_panel"])
         self.search_pills_frame.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=4)
 
-        tk.Button(self.search_bar, text="✕", command=self.hide_search, **btn_style).pack(side=tk.RIGHT, padx=6)
+        self.search_close_btn = tk.Button(self.search_bar, text="✕", command=self.hide_search, **btn_style)
+        self.search_close_btn.pack(side=tk.RIGHT, padx=6)
 
-        self.goto_bar = tk.Frame(self.root, bg=self.bg_panel)
-        self.goto_border = tk.Frame(self.root, bg=self.border_cyan, height=1)
+        self.goto_bar = tk.Frame(self.root, bg=t["bg_panel"])
+        self.goto_border = tk.Frame(self.root, bg=t["border"], height=1)
 
-        tk.Label(self.goto_bar, text="Go to line:", bg=self.bg_panel, fg=self.accent_cyan, font=self.ui_font_bold).pack(
-            side=tk.LEFT, padx=(10, 4), pady=4
-        )
+        self.goto_lbl = tk.Label(self.goto_bar, text="Go to line:", bg=t["bg_panel"], fg=t["accent"], font=self.ui_font_bold)
+        self.goto_lbl.pack(side=tk.LEFT, padx=(10, 4), pady=4)
+
         self.goto_var = tk.StringVar()
         self.goto_entry = tk.Entry(
             self.goto_bar,
             textvariable=self.goto_var,
-            bg=self.bg_input,
-            fg=self.text_fg,
-            insertbackground=self.accent_cyan,
+            bg=t["bg_input"],
+            fg=t["text_fg"],
+            insertbackground=t["accent"],
+            selectbackground=t["highlight_bg"],
+            selectforeground=t["highlight_fg"],
             relief=tk.FLAT,
             font=self.ui_font,
             width=12,
         )
         self.goto_entry.pack(side=tk.LEFT, padx=4, pady=4, ipady=2)
-        tk.Button(self.goto_bar, text="Jump", command=self.execute_goto, **btn_style).pack(side=tk.LEFT, padx=2)
-        tk.Button(self.goto_bar, text="✕", command=self.hide_goto, **btn_style).pack(side=tk.RIGHT, padx=6)
 
-        tk.Frame(self.root, bg=self.border_cyan, height=1).pack(side=tk.BOTTOM, fill=tk.X)
-        self.status_bar = tk.Frame(self.root, bg=self.bg_panel, height=24)
+        self.goto_jump_btn = tk.Button(self.goto_bar, text="Jump", command=self.execute_goto, **btn_style)
+        self.goto_jump_btn.pack(side=tk.LEFT, padx=2)
+
+        self.goto_close_btn = tk.Button(self.goto_bar, text="✕", command=self.hide_goto, **btn_style)
+        self.goto_close_btn.pack(side=tk.RIGHT, padx=6)
+
+        self.bottom_border = tk.Frame(self.root, bg=t["border"], height=1)
+        self.bottom_border.pack(side=tk.BOTTOM, fill=tk.X)
+
+        self.status_bar = tk.Frame(self.root, bg=t["bg_panel"], height=24)
         self.status_bar.pack(side=tk.BOTTOM, fill=tk.X)
         self.status_bar.pack_propagate(False)
 
+        self.status_icon_lbl = None
         if self._status_icon:
-            tk.Label(self.status_bar, image=self._status_icon, bg=self.bg_panel).pack(side=tk.LEFT, padx=(8, 4))
+            self.status_icon_lbl = tk.Label(self.status_bar, image=self._status_icon, bg=t["bg_panel"])
+            self.status_icon_lbl.pack(side=tk.LEFT, padx=(8, 4))
 
         self.status_left = tk.Label(
             self.status_bar,
             text="AmelieNotepad v17",
-            bg=self.bg_panel,
-            fg=self.accent_cyan,
+            bg=t["bg_panel"],
+            fg=t["accent"],
             font=self.ui_font_bold,
         )
         self.status_left.pack(side=tk.LEFT, padx=(2, 8))
@@ -235,8 +373,8 @@ class AmelieNotepad:
         self.status_mid = tk.Label(
             self.status_bar,
             text="Ctrl+Q: Word | Ctrl+E: Function | F2: Mark | F3: Next Mark | Esc: Clear",
-            bg=self.bg_panel,
-            fg=self.muted_fg,
+            bg=t["bg_panel"],
+            fg=t["muted_fg"],
             font=self.ui_font,
         )
         self.status_mid.pack(side=tk.LEFT, padx=6)
@@ -244,25 +382,27 @@ class AmelieNotepad:
         self.status_right = tk.Label(
             self.status_bar,
             text="Ln 1, Col 1 | UTF-8",
-            bg=self.bg_panel,
-            fg=self.text_fg,
+            bg=t["bg_panel"],
+            fg=t["text_fg"],
             font=self.ui_font,
         )
         self.status_right.pack(side=tk.RIGHT, padx=10)
 
-        self.editor_container = tk.Frame(self.root, bg=self.bg_main)
+        # Complete full-app themed editor & note area
+        self.editor_container = tk.Frame(self.root, bg=t["bg_main"])
         self.editor_container.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 
         self.gutter = tk.Canvas(
             self.editor_container,
-            width=54,
-            bg=self.bg_panel,
+            width=56,
+            bg=t["gutter_bg"],
             highlightthickness=0,
             bd=0,
         )
         self.gutter.pack(side=tk.LEFT, fill=tk.Y)
 
-        tk.Frame(self.editor_container, bg="#172638", width=1).pack(side=tk.LEFT, fill=tk.Y)
+        self.gutter_divider = tk.Frame(self.editor_container, bg=t["gutter_divider"], width=1)
+        self.gutter_divider.pack(side=tk.LEFT, fill=tk.Y)
 
         self.v_scroll = tk.Scrollbar(self.editor_container, orient=tk.VERTICAL)
         self.v_scroll.pack(side=tk.RIGHT, fill=tk.Y)
@@ -272,19 +412,22 @@ class AmelieNotepad:
 
         self.text = tk.Text(
             self.editor_container,
-            bg=self.bg_main,
-            fg=self.text_fg,
+            bg=t["bg_main"],
+            fg=t["text_fg"],
             exportselection=False,
-            insertbackground=self.accent_cyan,
-            selectbackground=self.highlight_bg,
-            selectforeground=self.highlight_fg,
+            insertbackground=t["accent"],
+            insertwidth=2,
+            selectbackground=t["highlight_bg"],
+            selectforeground=t["highlight_fg"],
             font=self.editor_font,
+            spacing1=t["line_spacing"],
+            spacing3=t["line_spacing"],
             undo=True,
             maxundo=-1,
             wrap=tk.NONE,
             bd=0,
-            padx=8,
-            pady=6,
+            padx=10,
+            pady=8,
             yscrollcommand=self._on_text_yscroll,
             xscrollcommand=self.h_scroll.set,
         )
@@ -293,16 +436,182 @@ class AmelieNotepad:
         self.v_scroll.config(command=self._on_scrollbar_y)
         self.h_scroll.config(command=self.text.xview)
 
-        self.text.tag_configure("protected_hl", background=self.highlight_bg, foreground=self.highlight_fg)
-        self.text.tag_configure("marked_line", background=self.marker_row_bg)
-        self.text.tag_configure("search_hit", background="#1d4ed8", foreground="#ffffff")
-        self.text.tag_configure("search_active", background="#f59e0b", foreground="#06101a")
+    def _apply_theme(self, theme_key, save=True):
+        if theme_key not in THEMES:
+            return
+        self.current_theme_key = theme_key
+        t = self.theme
+
+        self.editor_font = self._resolve_font(t["editor_font"])
+        self.gutter_font = self._resolve_font(t["gutter_font"])
+
+        self.root.configure(bg=t["bg_main"])
+        self.top_bar.configure(bg=t["bg_panel"])
+        self.top_border.configure(bg=t["border"])
+        self.bottom_border.configure(bg=t["border"])
+        self.status_bar.configure(bg=t["bg_panel"])
+        self.editor_container.configure(bg=t["bg_main"])
+        self.gutter.configure(bg=t["gutter_bg"])
+        self.gutter_divider.configure(bg=t["gutter_divider"])
+
+        btn_cfg = {
+            "bg": t["bg_panel"],
+            "fg": t["text_fg"],
+            "activebackground": t["bg_input"],
+            "activeforeground": t["accent"],
+        }
+        for b in self.top_buttons + [
+            self.theme_btn,
+            self.search_prev_btn,
+            self.search_next_btn,
+            self.search_close_btn,
+            self.goto_jump_btn,
+            self.goto_close_btn,
+        ]:
+            b.configure(**btn_cfg)
+
+        self.theme_btn.configure(text=f"Theme: {t['label']}")
+        self._refresh_pin_button_style()
+
+        self.top_hint.configure(bg=t["bg_panel"], fg=t["muted_fg"])
+        self.search_bar.configure(bg=t["bg_panel"])
+        self.search_border.configure(bg=t["border"])
+        self.search_lbl.configure(bg=t["bg_panel"], fg=t["accent"])
+        self.search_entry.configure(
+            bg=t["bg_input"],
+            fg=t["text_fg"],
+            insertbackground=t["accent"],
+            selectbackground=t["highlight_bg"],
+            selectforeground=t["highlight_fg"],
+        )
+        self.search_count_lbl.configure(bg=t["bg_panel"], fg=t["muted_fg"])
+        self.search_pills_frame.configure(bg=t["bg_panel"])
+
+        self.goto_bar.configure(bg=t["bg_panel"])
+        self.goto_border.configure(bg=t["border"])
+        self.goto_lbl.configure(bg=t["bg_panel"], fg=t["accent"])
+        self.goto_entry.configure(
+            bg=t["bg_input"],
+            fg=t["text_fg"],
+            insertbackground=t["accent"],
+            selectbackground=t["highlight_bg"],
+            selectforeground=t["highlight_fg"],
+        )
+
+        if self.status_icon_lbl:
+            self.status_icon_lbl.configure(bg=t["bg_panel"])
+        self.status_left.configure(bg=t["bg_panel"], fg=t["accent"])
+        self.status_mid.configure(bg=t["bg_panel"], fg=t["muted_fg"])
+        self.status_right.configure(bg=t["bg_panel"], fg=t["text_fg"])
+
+        self.text.configure(
+            bg=t["bg_main"],
+            fg=t["text_fg"],
+            font=self.editor_font,
+            spacing1=t["line_spacing"],
+            spacing3=t["line_spacing"],
+            insertbackground=t["accent"],
+            selectbackground=t["highlight_bg"],
+            selectforeground=t["highlight_fg"],
+        )
+
+        self.text.tag_configure("protected_hl", background=t["highlight_bg"], foreground=t["highlight_fg"])
+        self.text.tag_configure("marked_line", background=t["marker_row_bg"])
+        self.text.tag_configure("search_hit", background=t["search_hit_bg"], foreground=t["search_hit_fg"])
+        self.text.tag_configure("search_active", background=t["search_active_bg"], foreground=t["search_active_fg"])
+
+        if self.search_bar.winfo_ismapped():
+            self.update_search_matches()
+        self.root.after_idle(self._redraw_gutter)
+
+        if save:
+            self._save_settings()
+
+    def toggle_theme(self):
+        next_key = "warm_beech" if self.current_theme_key == "midnight_cyan" else "midnight_cyan"
+        self._apply_theme(next_key, save=True)
+
+    def _refresh_pin_button_style(self):
+        t = self.theme
+        if self.always_on_top:
+            self.pin_btn.configure(
+                text="Pin: ON",
+                bg=t["bg_input"],
+                fg=t["accent"],
+                activebackground=t["bg_input"],
+                activeforeground=t["accent"],
+            )
+        else:
+            self.pin_btn.configure(
+                text="Pin: OFF",
+                bg=t["bg_panel"],
+                fg=t["text_fg"],
+                activebackground=t["bg_input"],
+                activeforeground=t["accent"],
+            )
+
+    def _set_win32_topmost(self, state):
+        try:
+            import ctypes
+            hwnd = self._get_top_hwnd()
+            HWND_TOPMOST = -1
+            HWND_NOTOPMOST = -2
+            SWP_NOMOVE = 0x0002
+            SWP_NOSIZE = 0x0001
+            SWP_NOACTIVATE = 0x0010
+            SWP_SHOWWINDOW = 0x0040
+            flag = HWND_TOPMOST if state else HWND_NOTOPMOST
+            ctypes.windll.user32.SetWindowPos(
+                hwnd, flag, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW
+            )
+        except Exception:
+            pass
+
+    def _schedule_topmost_guard(self):
+        if self._topmost_guard_job is not None:
+            try:
+                self.root.after_cancel(self._topmost_guard_job)
+            except Exception:
+                pass
+        self._topmost_guard_job = self.root.after(250, self._topmost_guard_tick)
+
+    def _topmost_guard_tick(self):
+        self._topmost_guard_job = None
+        try:
+            if self.always_on_top and self.root.state() != "iconic":
+                import ctypes
+                hwnd = self._get_top_hwnd()
+                GWL_EXSTYLE = -20
+                WS_EX_TOPMOST = 0x00000008
+                ex_style = ctypes.windll.user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+                if not (ex_style & WS_EX_TOPMOST):
+                    self.root.attributes("-topmost", True)
+                    self._set_win32_topmost(True)
+        except Exception:
+            pass
+        self._schedule_topmost_guard()
+
+    def _apply_topmost(self, state, save=True):
+        self.always_on_top = bool(state)
+        try:
+            self.root.attributes("-topmost", self.always_on_top)
+        except Exception:
+            pass
+        self._set_win32_topmost(self.always_on_top)
+        self._refresh_pin_button_style()
+        if save:
+            self._save_settings()
+
+    def toggle_topmost(self):
+        self._apply_topmost(not self.always_on_top, save=True)
 
     def _bind_events(self):
         self.root.bind("<Control-s>", lambda e: (self.save_file(), "break")[1])
         self.root.bind("<Control-o>", lambda e: (self.open_file_dialog(), "break")[1])
         self.root.bind("<Control-f>", lambda e: (self.toggle_search(), "break")[1])
         self.root.bind("<Control-g>", lambda e: (self.toggle_goto(), "break")[1])
+        self.root.bind("<Control-t>", lambda e: (self.toggle_topmost(), "break")[1])
         self.root.bind("<Control-a>", self._select_all_protected)
         self.root.bind("<Alt-a>", self._select_all_protected)
         self.root.bind("<Control-c>", self._copy_protected_or_sel)
@@ -352,11 +661,14 @@ class AmelieNotepad:
     def _check_focus_lost(self):
         try:
             if self.root.focus_displayof() is None:
-                self.hide_search()
-                self.hide_goto()
+                self.hide_search(restore_text_focus=False)
+                self.hide_goto(restore_text_focus=False)
+                if self.always_on_top:
+                    self.root.attributes("-topmost", True)
+                    self._set_win32_topmost(True)
         except Exception:
-            self.hide_search()
-            self.hide_goto()
+            self.hide_search(restore_text_focus=False)
+            self.hide_goto(restore_text_focus=False)
 
     def _on_escape(self, event=None):
         had_bar = self.search_bar.winfo_ismapped() or self.goto_bar.winfo_ismapped()
@@ -561,7 +873,6 @@ class AmelieNotepad:
         y = self.drag_last_y
         scrolled = False
 
-        # Ultra-fast progressive horizontal acceleration when dragging past edges
         if x > w - 10:
             over = max(1, x - (w - 10))
             cols = min(28, 3 + (over // 3) * 2)
@@ -573,7 +884,6 @@ class AmelieNotepad:
             self.text.xview_scroll(-cols, "units")
             scrolled = True
 
-        # Fast progressive vertical acceleration when dragging past top/bottom edges
         if y > h - 10:
             over = max(1, y - (h - 10))
             rows = min(10, 1 + (over // 12))
@@ -678,8 +988,7 @@ class AmelieNotepad:
                 self._on_content_changed()
                 return "break"
             if event.keysym == "Return":
-                self.text.insert(start, "
-")
+                self.text.insert(start, "\n")
                 self._on_content_changed()
                 return "break"
             if event.keysym == "Tab":
@@ -717,10 +1026,10 @@ class AmelieNotepad:
         self._redraw_gutter()
 
     def _redraw_gutter(self):
+        t = self.theme
         self.gutter.delete("all")
         total_lines = int(self.text.index("end-1c").split(".")[0])
-        current_lines = self.text.get("1.0", "end-1c").split("
-")
+        current_lines = self.text.get("1.0", "end-1c").split("\n")
 
         first_visible = int(self.text.index("@0,0").split(".")[0])
         last_visible = int(self.text.index(f"@0,{self.text.winfo_height()}").split(".")[0])
@@ -735,14 +1044,14 @@ class AmelieNotepad:
             idx = line_num - 1
             is_edited = idx >= len(self.saved_lines) or current_lines[idx] != self.saved_lines[idx]
             if is_edited:
-                self.gutter.create_rectangle(0, y + 1, 3, y + h - 1, fill=self.accent_cyan, outline="")
+                self.gutter.create_rectangle(0, y + 1, 3, y + h - 1, fill=t["accent"], outline="")
 
             is_marked = line_num in self.marked_lines
             if is_marked:
-                self.gutter.create_oval(7, y + h // 2 - 3, 13, y + h // 2 + 3, fill=self.accent_cyan, outline="")
+                self.gutter.create_oval(7, y + h // 2 - 3, 13, y + h // 2 + 3, fill=t["accent"], outline="")
 
-            fg_color = self.accent_cyan if is_marked else self.muted_fg
-            self.gutter.create_text(46, y + h // 2, text=str(line_num), anchor="e", fill=fg_color, font=self.editor_font)
+            fg_color = t["accent"] if is_marked else t["muted_fg"]
+            self.gutter.create_text(48, y + h // 2, text=str(line_num), anchor="e", fill=fg_color, font=self.gutter_font)
 
         self._refresh_marker_tags()
 
@@ -786,22 +1095,24 @@ class AmelieNotepad:
         if self.search_bar.winfo_ismapped():
             self.hide_search()
         else:
-            self.hide_goto()
+            self.hide_goto(restore_text_focus=False)
             self.search_bar.pack(side=tk.TOP, fill=tk.X, after=self.top_bar)
             self.search_border.pack(side=tk.TOP, fill=tk.X, after=self.search_bar)
             self.search_entry.focus_set()
             self.search_entry.select_range(0, tk.END)
             self.update_search_matches()
 
-    def hide_search(self):
+    def hide_search(self, restore_text_focus=True):
         if self.search_bar.winfo_ismapped():
             self.search_bar.pack_forget()
             self.search_border.pack_forget()
             self.text.tag_remove("search_hit", "1.0", tk.END)
             self.text.tag_remove("search_active", "1.0", tk.END)
-            self.text.focus_set()
+            if restore_text_focus:
+                self.text.focus_set()
 
     def update_search_matches(self):
+        t = self.theme
         self.text.tag_remove("search_hit", "1.0", tk.END)
         self.text.tag_remove("search_active", "1.0", tk.END)
         for widget in self.search_pills_frame.winfo_children():
@@ -835,10 +1146,10 @@ class AmelieNotepad:
             pill = tk.Button(
                 self.search_pills_frame,
                 text=f"L{r}",
-                bg=self.bg_input,
-                fg=self.accent_cyan,
-                activebackground=self.accent_cyan,
-                activeforeground="#06101a",
+                bg=t["bg_input"],
+                fg=t["accent"],
+                activebackground=t["accent"],
+                activeforeground=t["pill_active_fg"],
                 bd=0,
                 padx=5,
                 pady=1,
@@ -877,17 +1188,18 @@ class AmelieNotepad:
         if self.goto_bar.winfo_ismapped():
             self.hide_goto()
         else:
-            self.hide_search()
+            self.hide_search(restore_text_focus=False)
             self.goto_bar.pack(side=tk.TOP, fill=tk.X, after=self.top_bar)
             self.goto_border.pack(side=tk.TOP, fill=tk.X, after=self.goto_bar)
             self.goto_entry.focus_set()
             self.goto_entry.select_range(0, tk.END)
 
-    def hide_goto(self):
+    def hide_goto(self, restore_text_focus=True):
         if self.goto_bar.winfo_ismapped():
             self.goto_bar.pack_forget()
             self.goto_border.pack_forget()
-            self.text.focus_set()
+            if restore_text_focus:
+                self.text.focus_set()
 
     def execute_goto(self):
         raw = self.goto_var.get().strip()
@@ -905,12 +1217,10 @@ class AmelieNotepad:
         self._update_cursor_status()
 
     def _set_saved_snapshot(self):
-        self.saved_lines = self.text.get("1.0", "end-1c").split("
-")
+        self.saved_lines = self.text.get("1.0", "end-1c").split("\n")
 
     def _has_unsaved_changes(self):
-        current_lines = self.text.get("1.0", "end-1c").split("
-")
+        current_lines = self.text.get("1.0", "end-1c").split("\n")
         return current_lines != self.saved_lines
 
     def _on_content_changed(self):
@@ -961,8 +1271,7 @@ class AmelieNotepad:
             with open(filepath, "r", encoding="utf-8", errors="replace") as f:
                 content = f.read()
         except Exception as exc:
-            messagebox.showerror("Open Error", f"Could not open file:
-{exc}")
+            messagebox.showerror("Open Error", f"Could not open file:\n{exc}")
             return
 
         self.current_file = os.path.abspath(filepath)
@@ -1003,18 +1312,23 @@ class AmelieNotepad:
             self._update_title()
             self._redraw_gutter()
             if not silent:
-                self.top_hint.config(text="Saved & backed up ✓", fg=self.accent_cyan)
+                t = self.theme
+                self.top_hint.config(text="Saved & backed up ✓", fg=t["status_ok_fg"])
                 self.root.after(2200, lambda: self.top_hint.config(
-                    text="Ready | Ctrl+Q: Word | Ctrl+E: Function | Auto-saves on exit",
-                    fg=self.muted_fg
+                    text="Ready | Ctrl+Q: Word | Ctrl+E: Function | Ctrl+T: Pin",
+                    fg=self.theme["muted_fg"]
                 ))
         except Exception as exc:
             if not silent:
-                messagebox.showerror("Save Error", f"Could not save file:
-{exc}")
+                messagebox.showerror("Save Error", f"Could not save file:\n{exc}")
 
     def _on_close(self):
         self._stop_drag_scroll()
+        if self._topmost_guard_job is not None:
+            try:
+                self.root.after_cancel(self._topmost_guard_job)
+            except Exception:
+                pass
         if self.current_file and self._has_unsaved_changes():
             self._create_backup("presave")
             self.save_file(silent=True)
@@ -1039,10 +1353,40 @@ class AmelieNotepad:
         t = threading.Thread(target=server_loop, daemon=True)
         t.start()
 
-    def _handle_ipc_message(self, payload):
-        self.root.deiconify()
+    def _bring_to_front(self):
+        """Restore from minimized and take keyboard focus, even from the background."""
+        try:
+            if self.root.state() == "iconic":
+                self.root.deiconify()
+        except Exception:
+            pass
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            kernel32 = ctypes.windll.kernel32
+            hwnd = self._get_top_hwnd()
+            SW_RESTORE = 9
+            if user32.IsIconic(hwnd):
+                user32.ShowWindow(hwnd, SW_RESTORE)
+            fg = user32.GetForegroundWindow()
+            fg_thread = user32.GetWindowThreadProcessId(fg, None) if fg else 0
+            my_thread = kernel32.GetCurrentThreadId()
+            attached = False
+            if fg_thread and fg_thread != my_thread:
+                attached = bool(user32.AttachThreadInput(my_thread, fg_thread, True))
+            user32.SetForegroundWindow(hwnd)
+            user32.BringWindowToTop(hwnd)
+            if attached:
+                user32.AttachThreadInput(my_thread, fg_thread, False)
+        except Exception:
+            pass
         self.root.lift()
         self.root.focus_force()
+        if self.always_on_top:
+            self._set_win32_topmost(True)
+
+    def _handle_ipc_message(self, payload):
+        self._bring_to_front()
         if payload != "__FOCUS__" and os.path.isfile(payload):
             self.load_file(payload)
 
