@@ -2,7 +2,7 @@
 
 
 a = Analysis(
-    ['AmelieNotepad-v15.py'],
+    ['AmelieNotepad-v17.py'],
     pathex=[],
     binaries=[],
     datas=[('AmelieNotepad.ico', '.'), ('AmelieNotepad.png', '.')],

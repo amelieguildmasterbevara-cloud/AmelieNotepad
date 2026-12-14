@@ -1,6 +1,7 @@
 @echo off
 cd /d "%~dp0"
-python -m PyInstaller --clean --noconsole --onefile --icon="AmelieNotepad.ico" --add-data "AmelieNotepad.ico;." --add-data "AmelieNotepad.png;." --name "AmelieNotepad" AmelieNotepad-v15.py
+python -m pip install pyinstaller
+python -m PyInstaller --noconsole --clean --onefile --icon="AmelieNotepad.ico" --add-data "AmelieNotepad.ico;." --add-data "AmelieNotepad.png;." --name "AmelieNotepad" AmelieNotepad-v17.py
 if exist "dist\AmelieNotepad.exe" (
     copy /Y "dist\AmelieNotepad.exe" "%~dp0AmelieNotepad.exe"
     echo.
