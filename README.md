@@ -5,6 +5,7 @@ An ultra-lightweight (~14 MB RAM) custom code and text editor built with Python 
 ## Key Features
 
 * **Strict, Misclick-Proof Highlighting:** Mouse double-clicks and triple-clicks never accidentally select words or rows. Selections only happen when you explicitly trigger them (`Ctrl + Q`, `Ctrl + E`, `Ctrl + A` / `Alt + A`, or an intentional click-and-drag) and are immediately locked so clicking inside a highlight never clears it or moves your cursor until you click outside or press `Esc`.
+* **60 FPS accelerated edge-scroll**
 * **Smart Function & Call Selector (`Ctrl + E`):** Place your cursor anywhere on a function signature or call (such as `local function FindModernUnitHealthBar(unitFrame)`) and press `Ctrl + E` to automatically select and lock `FindModernUnitHealthBar(unitFrame)`—handling nested parentheses cleanly while ignoring `local function` prefixes.
 * **Alt-Tab Focus Protection:** Opening the Search (`Ctrl + F`) or Go-To Line (`Ctrl + G`) bar lets you jump through code quickly, and losing window focus (such as Alt-Tabbing back into a game) automatically dismisses the bars so your editor view is never obstructed when you return.
 * **Search with Clickable Row Pills:** Highlights all matches across the file and displays clickable line pills (`L42`, `L188`, etc.) directly inside the search bar for one-click jumping.
