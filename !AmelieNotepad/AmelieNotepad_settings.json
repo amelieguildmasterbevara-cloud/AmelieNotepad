@@ -1,4 +1,7 @@
 {
-  "theme": "midnight_cyan",
-  "always_on_top": false
+  "theme": "gen_paper_amber",
+  "always_on_top": false,
+  "frame_skin": "amber",
+  "window_geometry": "796x660+78+78",
+  "window_state": "normal"
 }

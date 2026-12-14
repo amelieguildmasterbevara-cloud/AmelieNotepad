@@ -5,6 +5,7 @@ import glob
 import socket
 import threading
 import datetime
+import colorsys
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
@@ -62,6 +63,151 @@ THEMES = {
 }
 
 
+# ---------------------------------------------------------------------------
+# Generated themes: 15 backgrounds x 9 accents = 135 skins.
+# Every background brings its own text colour and font, every accent drives the
+# selection, search, markers and borders.
+# ---------------------------------------------------------------------------
+THEME_BACKGROUNDS = {
+    # dark
+    "ink":       {"label": "Ink",       "dark": True,  "bg": "#0a0d14", "panel": "#0e131d", "input": "#141b28", "text": "#dfe7f5", "muted": "#6d7b94", "font": ("Consolas", 11), "gutter": ("Consolas", 11), "spacing": 1},
+    "charcoal":  {"label": "Charcoal",  "dark": True,  "bg": "#141414", "panel": "#1b1b1b", "input": "#242424", "text": "#e6e1d8", "muted": "#7a756c", "font": ("Cascadia Mono", 11), "gutter": ("Cascadia Mono", 10), "spacing": 2},
+    "midnight":  {"label": "Midnight",  "dark": True,  "bg": "#0b1020", "panel": "#101730", "input": "#18213f", "text": "#cfd8ff", "muted": "#6877ad", "font": ("Consolas", 11), "gutter": ("Consolas", 11), "spacing": 1},
+    "forest":    {"label": "Forest",    "dark": True,  "bg": "#0b1510", "panel": "#101d16", "input": "#17291f", "text": "#d6f0dd", "muted": "#678a73", "font": ("Lucida Console", 10), "gutter": ("Lucida Console", 9), "spacing": 2},
+    "wine":      {"label": "Wine",      "dark": True,  "bg": "#170a10", "panel": "#20101a", "input": "#2c1824", "text": "#f5dce6", "muted": "#9a6d82", "font": ("Consolas", 12), "gutter": ("Consolas", 11), "spacing": 2},
+    "espresso":  {"label": "Espresso",  "dark": True,  "bg": "#17100b", "panel": "#1f1610", "input": "#2b1f16", "text": "#f1e3d0", "muted": "#947d66", "font": ("Courier New", 11), "gutter": ("Courier New", 10), "spacing": 2},
+    "ocean":     {"label": "Ocean",     "dark": True,  "bg": "#07161a", "panel": "#0b1f25", "input": "#112d35", "text": "#d3f1f5", "muted": "#5f95a0", "font": ("Cascadia Mono", 11), "gutter": ("Cascadia Mono", 10), "spacing": 1},
+    "aubergine": {"label": "Aubergine", "dark": True,  "bg": "#140c1c", "panel": "#1c1228", "input": "#271a38", "text": "#eadcf8", "muted": "#8d74b0", "font": ("Consolas", 11), "gutter": ("Consolas", 11), "spacing": 2},
+    "graphite":  {"label": "Graphite",  "dark": True,  "bg": "#1c1f24", "panel": "#23272d", "input": "#2c3138", "text": "#dde1e7", "muted": "#808896", "font": ("Cascadia Mono", 12), "gutter": ("Cascadia Mono", 11), "spacing": 1},
+    "obsidian":  {"label": "Obsidian",  "dark": True,  "bg": "#000000", "panel": "#080808", "input": "#121212", "text": "#ffffff", "muted": "#7a7a7a", "font": ("Consolas", 12), "gutter": ("Consolas", 11), "spacing": 1},
+    # light
+    "paper":     {"label": "Paper",     "dark": False, "bg": "#fafaf7", "panel": "#efefe9", "input": "#e4e4dc", "text": "#1a1a17", "muted": "#74746a", "font": ("Cascadia Mono", 12), "gutter": ("Cascadia Mono", 11), "spacing": 3},
+    "linen":     {"label": "Linen",     "dark": False, "bg": "#f6f0e6", "panel": "#ebe2d2", "input": "#dfd3bf", "text": "#2a2118", "muted": "#7d6d57", "font": ("Consolas", 12), "gutter": ("Consolas", 11), "spacing": 3},
+    "mist":      {"label": "Mist",      "dark": False, "bg": "#eef3f7", "panel": "#e1e9f0", "input": "#d3dee8", "text": "#15222f", "muted": "#586b7e", "font": ("Cascadia Mono", 12), "gutter": ("Cascadia Mono", 11), "spacing": 3},
+    "sage":      {"label": "Sage",      "dark": False, "bg": "#eff3ea", "panel": "#e2e9da", "input": "#d3ddc8", "text": "#1b261a", "muted": "#5f7358", "font": ("Lucida Console", 11), "gutter": ("Lucida Console", 10), "spacing": 3},
+    "blush":     {"label": "Blush",     "dark": False, "bg": "#f8eef0", "panel": "#eddde1", "input": "#e1ccd2", "text": "#2b1519", "muted": "#80626a", "font": ("Cascadia Mono", 12), "gutter": ("Cascadia Mono", 11), "spacing": 3},
+}
+
+THEME_ACCENTS = [
+    ("Cyan", 188), ("Mint", 160), ("Lime", 85), ("Amber", 40), ("Orange", 22),
+    ("Coral", 356), ("Pink", 328), ("Violet", 270), ("Blue", 218),
+]
+
+
+def _hls_hex(hue, light, sat):
+    r, g, b = colorsys.hls_to_rgb((hue % 360) / 360.0, max(0.0, min(1.0, light)), max(0.0, min(1.0, sat)))
+    return "#{:02x}{:02x}{:02x}".format(round(r * 255), round(g * 255), round(b * 255))
+
+
+def _blend(hex_a, hex_b, amount):
+    """Mix hex_b into hex_a by `amount` (0 = all a, 1 = all b)."""
+    a = [int(hex_a[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(hex_b[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#{:02x}{:02x}{:02x}".format(*(round(x * (1 - amount) + y * amount) for x, y in zip(a, b)))
+
+
+def _rel_luminance(hex_color):
+    def lin(c):
+        c = c / 255.0
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = (int(hex_color[i:i + 2], 16) for i in (1, 3, 5))
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+
+
+def _contrast(hex_a, hex_b):
+    hi, lo = sorted((_rel_luminance(hex_a), _rel_luminance(hex_b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _readable_fg(bg_hex):
+    """Near-black or white, whichever reads better on bg_hex."""
+    dark_fg, light_fg = "#06101a", "#ffffff"
+    return dark_fg if _contrast(dark_fg, bg_hex) >= _contrast(light_fg, bg_hex) else light_fg
+
+
+def _readable_accent(hue, light, sat, against_hex, dark_theme, minimum=4.5):
+    """Nudge the accent's lightness until it is readable on the given colour."""
+    step = 0.02 if dark_theme else -0.02
+    for _ in range(40):
+        color = _hls_hex(hue, light, sat)
+        if _contrast(color, against_hex) >= minimum:
+            return color
+        light += step
+        if not 0.0 <= light <= 1.0:
+            break
+    return _hls_hex(hue, max(0.0, min(1.0, light)), sat)
+
+
+def _build_generated_theme(bg, accent_name, hue):
+    dark = bg["dark"]
+    accent = _readable_accent(hue, 0.62 if dark else 0.30, 0.90 if dark else 0.80, bg["input"], dark)
+    muted = bg["muted"]
+    for _ in range(10):
+        if _contrast(muted, bg["input"]) >= 3.2:
+            break
+        muted = _blend(muted, bg["text"], 0.12)
+    hit_bg = _blend(bg["bg"], accent, 0.40 if dark else 0.30)
+    active_bg = _hls_hex(hue + 180, 0.58 if dark else 0.32, 0.90)  # complementary pop for the current match
+    return {
+        "label": f"{bg['label']} {accent_name}",
+        "bg_main": bg["bg"],
+        "bg_panel": bg["panel"],
+        "bg_input": bg["input"],
+        "border": _blend(bg["panel"], accent, 0.45 if dark else 0.40),
+        "gutter_bg": bg["panel"] if dark else _blend(bg["panel"], bg["bg"], 0.5),
+        "gutter_divider": bg["input"],
+        "accent": accent,
+        "text_fg": bg["text"],
+        "muted_fg": muted,
+        "highlight_bg": accent,
+        "highlight_fg": _readable_fg(accent),
+        "marker_row_bg": _blend(bg["bg"], accent, 0.14),
+        "search_hit_bg": hit_bg,
+        "search_hit_fg": _readable_fg(hit_bg),
+        "search_active_bg": active_bg,
+        "search_active_fg": _readable_fg(active_bg),
+        "pill_active_fg": _readable_fg(accent),
+        "status_ok_fg": accent,
+        "editor_font": bg["font"],
+        "gutter_font": bg["gutter"],
+        "line_spacing": bg["spacing"],
+    }
+
+
+THEME_GROUPS = {bg_key: [] for bg_key in THEME_BACKGROUNDS}
+for _bg_key, _bg in THEME_BACKGROUNDS.items():
+    for _accent_name, _hue in THEME_ACCENTS:
+        _key = f"gen_{_bg_key}_{_accent_name.lower()}"  # prefix keeps them apart from the original skins
+        THEMES[_key] = _build_generated_theme(_bg, _accent_name, _hue)
+        THEME_GROUPS[_bg_key].append(_key)
+THEME_ORDER = ["midnight_cyan", "warm_beech"] + [k for keys in THEME_GROUPS.values() for k in keys]
+
+
+# Independent Windows title-bar and scrollbar skins (separate from editor themes).
+FRAME_SKINS = {
+    "porcelain": ("Porcelain", "#f4f1ea", "#242424", "#c9c3b8", "#e8e4dc", "#6e685f"),
+    "snow": ("Snow White", "#ffffff", "#202020", "#d8d8d8", "#f2f2f2", "#777777"),
+    "slate": ("Silver Slate", "#cbd2d9", "#17202a", "#8995a1", "#e0e5e9", "#65717c"),
+    "midnight": ("Midnight", "#171b2b", "#f4f5ff", "#343b58", "#252b40", "#69738f"),
+    "graphite": ("Graphite", "#292d33", "#f1f3f5", "#4a5059", "#383e46", "#737d89"),
+    "black": ("Obsidian Black", "#08090b", "#ffffff", "#292c31", "#17191d", "#555b64"),
+    "ocean": ("Ocean Blue", "#12364a", "#f1fbff", "#28627d", "#1c4b63", "#4d8da8"),
+    "sky": ("Sky Blue", "#c7e8f7", "#102b3a", "#83b9d1", "#e3f5fc", "#78a9bf"),
+    "mint": ("Mint", "#bce8d7", "#12382b", "#78bda4", "#ddf5eb", "#6da88f"),
+    "emerald": ("Emerald", "#105b45", "#f2fff9", "#238568", "#1b765b", "#56ad91"),
+    "forest": ("Forest", "#183b2b", "#f3fff5", "#356b4e", "#254d37", "#6a9c7c"),
+    "sage": ("Sage", "#dce6d2", "#253323", "#a4b69a", "#edf3e8", "#8b9c82"),
+    "lavender": ("Lavender", "#dcd3f2", "#30234b", "#aa9acb", "#eee9fa", "#9b8abf"),
+    "violet": ("Royal Violet", "#49316d", "#ffffff", "#76569e", "#5c4082", "#9a7bc0"),
+    "rose": ("Rose", "#f1cbd4", "#48232d", "#d39aa8", "#fae5e9", "#c28b99"),
+    "berry": ("Berry", "#632b4c", "#fff5fa", "#91496f", "#79385b", "#bd7599"),
+    "coral": ("Coral", "#f4c2b5", "#48251e", "#d99b8c", "#fbe3dc", "#c98b7d"),
+    "amber": ("Amber", "#f2d39a", "#3e2b0d", "#d2ad64", "#faedcf", "#c19a50"),
+    "copper": ("Copper", "#9b5838", "#fff8f2", "#c17a56", "#b66d49", "#d49a79"),
+    "cherry": ("Cherry Red", "#7b2634", "#fff7f7", "#a94b59", "#923543", "#d27a85"),
+}
+
+
 def get_app_dir():
     if getattr(sys, "frozen", False):
         return os.path.dirname(os.path.abspath(sys.executable))
@@ -91,6 +237,105 @@ def forward_to_existing_instance(filepath):
         return False
 
 
+class SkinScrollbar(tk.Canvas):
+    """Canvas-drawn scrollbar so its track and thumb can be recolored on Windows."""
+    def __init__(self, master, orient, command=None, **kwargs):
+        self.orient = orient
+        self.command = command
+        self.first = 0.0
+        self.last = 1.0
+        self.trough_color = "#e8e4dc"
+        self.thumb_color = "#6e685f"
+        self.active_color = "#242424"
+        self.border_color = "#c9c3b8"
+        self._drag_offset = None
+        width = 15 if orient == tk.VERTICAL else 15
+        super().__init__(master, width=width if orient == tk.VERTICAL else 1,
+                         height=width if orient == tk.HORIZONTAL else 1,
+                         bg=self.trough_color, bd=0, highlightthickness=0,
+                         relief=tk.FLAT, **kwargs)
+        self.bind("<Configure>", self._draw)
+        self.bind("<Button-1>", self._press)
+        self.bind("<B1-Motion>", self._drag)
+        self.bind("<ButtonRelease-1>", self._release)
+        self.bind("<Enter>", self._enter)
+        self.bind("<Leave>", self._leave)
+        self._hover = False
+
+    def configure_palette(self, trough, thumb, active, border):
+        self.trough_color, self.thumb_color = trough, thumb
+        self.active_color, self.border_color = active, border
+        self.configure(bg=trough)
+        self._draw()
+
+    def set(self, first, last):
+        try:
+            self.first, self.last = float(first), float(last)
+        except (TypeError, ValueError):
+            self.first, self.last = 0.0, 1.0
+        self._draw()
+
+    def _geometry(self):
+        length = self.winfo_height() if self.orient == tk.VERTICAL else self.winfo_width()
+        cross = self.winfo_width() if self.orient == tk.VERTICAL else self.winfo_height()
+        length = max(1, length)
+        start = int(self.first * length)
+        end = int(self.last * length)
+        min_thumb = min(24, length)
+        if end - start < min_thumb:
+            end = min(length, start + min_thumb)
+        start = max(0, min(start, max(0, length - min_thumb)))
+        return length, cross, start, max(start + 1, end)
+
+    def _draw(self, _event=None):
+        if not self.winfo_exists():
+            return
+        self.delete("all")
+        length, cross, start, end = self._geometry()
+        pad = 2
+        if self.orient == tk.VERTICAL:
+            self.create_rectangle(pad, start + 1, max(pad + 1, cross - pad), end - 1,
+                                  fill=self.active_color if self._hover else self.thumb_color,
+                                  outline=self.border_color, width=1, tags="thumb")
+        else:
+            self.create_rectangle(start + 1, pad, end - 1, max(pad + 1, cross - pad),
+                                  fill=self.active_color if self._hover else self.thumb_color,
+                                  outline=self.border_color, width=1, tags="thumb")
+
+    def _position(self, event):
+        return event.y if self.orient == tk.VERTICAL else event.x
+
+    def _press(self, event):
+        length, _cross, start, end = self._geometry()
+        pos = self._position(event)
+        if start <= pos <= end:
+            self._drag_offset = pos - start
+        elif self.command:
+            target = max(0.0, min(1.0, pos / max(1, length)))
+            self.command("moveto", target)
+            self._drag_offset = (end - start) // 2
+
+    def _drag(self, event):
+        if self._drag_offset is None or not self.command:
+            return
+        length, _cross, _start, end = self._geometry()
+        thumb_len = max(1, end - _start)
+        pos = self._position(event) - self._drag_offset
+        fraction = max(0.0, min(1.0, pos / max(1, length - thumb_len)))
+        self.command("moveto", fraction)
+
+    def _release(self, _event):
+        self._drag_offset = None
+
+    def _enter(self, _event):
+        self._hover = True
+        self._draw()
+
+    def _leave(self, _event):
+        self._hover = False
+        self._draw()
+
+
 class AmelieNotepad:
     def __init__(self, root, initial_file=None):
         self.root = root
@@ -105,6 +350,9 @@ class AmelieNotepad:
         if self.current_theme_key not in THEMES:
             self.current_theme_key = "midnight_cyan"
         self.always_on_top = bool(self.settings.get("always_on_top", True))
+        self.current_frame_skin = self.settings.get("frame_skin", "porcelain")
+        if self.current_frame_skin not in FRAME_SKINS:
+            self.current_frame_skin = "porcelain"
 
         self.current_file = None
         self.saved_lines = []
@@ -118,6 +366,7 @@ class AmelieNotepad:
         self.search_matches = []
         self.current_match_idx = -1
         self._topmost_guard_job = None
+        self.opened_text = None
 
         self.editor_font = ("Consolas", 11)
         self.gutter_font = ("Consolas", 11)
@@ -125,13 +374,20 @@ class AmelieNotepad:
         self.ui_font_bold = ("Segoe UI", 9, "bold")
 
         self.root.title("AmelieNotepad")
-        self.root.geometry("980x660")
+        self.root.geometry(self.settings.get("window_geometry", "980x660"))
         self.root.minsize(640, 400)
 
         self._apply_window_icons()
         self._build_ui()
         self._apply_theme(self.current_theme_key, save=False)
+        self._apply_frame_skin(self.current_frame_skin, save=False)
         self._apply_topmost(self.always_on_top, save=False)
+        # Restore the previous maximized state after the window has been created.
+        if self.settings.get("window_state") == "zoomed":
+            try:
+                self.root.state("zoomed")
+            except Exception:
+                pass
         self._bind_events()
         self._start_ipc_server()
         self._schedule_topmost_guard()
@@ -158,6 +414,9 @@ class AmelieNotepad:
             data = {
                 "theme": self.current_theme_key,
                 "always_on_top": self.always_on_top,
+                "frame_skin": self.current_frame_skin,
+                "window_geometry": self.settings.get("window_geometry", "980x660"),
+                "window_state": self.settings.get("window_state", "normal"),
             }
             with open(self.settings_path, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)
@@ -262,6 +521,7 @@ class AmelieNotepad:
         for label, cmd, pad in [
             ("Open", self.open_file_dialog, (6, 2)),
             ("Save (Ctrl+S)", self.save_file, 2),
+            ("Restore (Ctrl+R)", self.restore_opened_version, 2),
             ("Search (Ctrl+F)", self.toggle_search, 2),
             ("Go To (Ctrl+G)", self.toggle_goto, 2),
         ]:
@@ -272,8 +532,11 @@ class AmelieNotepad:
         self.pin_btn = tk.Button(self.top_bar, text="Pin: ON", command=self.toggle_topmost, **btn_style)
         self.pin_btn.pack(side=tk.LEFT, padx=2)
 
-        self.theme_btn = tk.Button(self.top_bar, text="Theme: Midnight Cyan", command=self.toggle_theme, **btn_style)
+        self.theme_btn = tk.Button(self.top_bar, text="Theme: Midnight Cyan", command=self._show_theme_menu, **btn_style)
         self.theme_btn.pack(side=tk.LEFT, padx=2)
+
+        self.frame_skin_btn = tk.Button(self.top_bar, text="Frame: Porcelain", command=self._show_frame_skin_menu, **btn_style)
+        self.frame_skin_btn.pack(side=tk.LEFT, padx=2)
 
         self.top_hint = tk.Label(
             self.top_bar,
@@ -404,10 +667,10 @@ class AmelieNotepad:
         self.gutter_divider = tk.Frame(self.editor_container, bg=t["gutter_divider"], width=1)
         self.gutter_divider.pack(side=tk.LEFT, fill=tk.Y)
 
-        self.v_scroll = tk.Scrollbar(self.editor_container, orient=tk.VERTICAL)
+        self.v_scroll = SkinScrollbar(self.editor_container, orient=tk.VERTICAL)
         self.v_scroll.pack(side=tk.RIGHT, fill=tk.Y)
 
-        self.h_scroll = tk.Scrollbar(self.editor_container, orient=tk.HORIZONTAL)
+        self.h_scroll = SkinScrollbar(self.editor_container, orient=tk.HORIZONTAL)
         self.h_scroll.pack(side=tk.BOTTOM, fill=tk.X)
 
         self.text = tk.Text(
@@ -433,8 +696,8 @@ class AmelieNotepad:
         )
         self.text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
-        self.v_scroll.config(command=self._on_scrollbar_y)
-        self.h_scroll.config(command=self.text.xview)
+        self.v_scroll.command = self._on_scrollbar_y
+        self.h_scroll.command = self.text.xview
 
     def _apply_theme(self, theme_key, save=True):
         if theme_key not in THEMES:
@@ -462,6 +725,7 @@ class AmelieNotepad:
         }
         for b in self.top_buttons + [
             self.theme_btn,
+            self.frame_skin_btn,
             self.search_prev_btn,
             self.search_next_btn,
             self.search_close_btn,
@@ -528,8 +792,102 @@ class AmelieNotepad:
             self._save_settings()
 
     def toggle_theme(self):
-        next_key = "warm_beech" if self.current_theme_key == "midnight_cyan" else "midnight_cyan"
-        self._apply_theme(next_key, save=True)
+        """Cycle to the next theme in the list."""
+        try:
+            idx = THEME_ORDER.index(self.current_theme_key)
+        except ValueError:
+            idx = -1
+        self._apply_theme(THEME_ORDER[(idx + 1) % len(THEME_ORDER)], save=True)
+
+    def _build_theme_menu(self):
+        menu = tk.Menu(self.root, tearoff=0)
+        for key in ("midnight_cyan", "warm_beech"):
+            menu.add_command(label=THEMES[key]["label"], command=lambda k=key: self._apply_theme(k, save=True))
+        menu.add_separator()
+        menu.add_command(label="Next theme", command=self.toggle_theme)
+        menu.add_command(label="Random theme", command=self.random_theme)
+        menu.add_separator()
+        for bg_key, keys in THEME_GROUPS.items():
+            sub = tk.Menu(menu, tearoff=0)
+            for key in keys:
+                sub.add_command(label=THEMES[key]["label"], command=lambda k=key: self._apply_theme(k, save=True))
+            menu.add_cascade(label=f"{THEME_BACKGROUNDS[bg_key]['label']} ({len(keys)})", menu=sub)
+        self.theme_menu = menu
+
+    def random_theme(self):
+        import random
+        choices = [k for k in THEME_ORDER if k != self.current_theme_key]
+        self._apply_theme(random.choice(choices), save=True)
+
+    def _show_theme_menu(self):
+        if getattr(self, "theme_menu", None) is None:
+            self._build_theme_menu()
+        x = self.theme_btn.winfo_rootx()
+        y = self.theme_btn.winfo_rooty() + self.theme_btn.winfo_height()
+        try:
+            self.theme_menu.tk_popup(x, y)
+        finally:
+            self.theme_menu.grab_release()
+
+    def _apply_frame_skin(self, skin_key, save=True):
+        """Apply an independent title-bar and scrollbar palette."""
+        if skin_key not in FRAME_SKINS:
+            return
+        self.current_frame_skin = skin_key
+        label, caption, caption_text, border, trough, thumb = FRAME_SKINS[skin_key]
+        self.frame_skin_btn.configure(text=f"Frame: {label}")
+
+        # Use canvas-drawn scrollbars: Windows native scrollbar rendering can ignore
+        # Tk's troughcolor/background options, leaving the bars stuck in system colors.
+        for scrollbar in (self.v_scroll, self.h_scroll):
+            scrollbar.configure_palette(trough, thumb, caption, border)
+
+        # Windows 11 supports custom DWM caption, text and border colors.
+        # Older Windows versions safely retain their native title-bar colors.
+        def apply_native_caption():
+            try:
+                import ctypes
+                from ctypes import wintypes
+                hwnd = self._get_top_hwnd()
+                dwm = ctypes.windll.dwmapi
+                dwm.DwmSetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+                dwm.DwmSetWindowAttribute.restype = ctypes.c_long
+                def colorref(value):
+                    value = value.lstrip("#")
+                    r, g, b = (int(value[i:i + 2], 16) for i in (0, 2, 4))
+                    return wintypes.DWORD(r | (g << 8) | (b << 16))
+                for attribute, value in ((35, caption), (36, caption_text), (34, border)):
+                    color = colorref(value)
+                    dwm.DwmSetWindowAttribute(hwnd, attribute, ctypes.byref(color), ctypes.sizeof(color))
+                self.root.update_idletasks()
+            except Exception:
+                pass
+        self.root.after_idle(apply_native_caption)
+        if save:
+            self._save_settings()
+
+    def _build_frame_skin_menu(self):
+        menu = tk.Menu(self.root, tearoff=0)
+        for key, values in FRAME_SKINS.items():
+            menu.add_command(label=values[0], command=lambda k=key: self._apply_frame_skin(k, save=True))
+        menu.add_separator()
+        menu.add_command(label="Random frame skin", command=self.random_frame_skin)
+        self.frame_skin_menu = menu
+
+    def random_frame_skin(self):
+        import random
+        choices = [key for key in FRAME_SKINS if key != self.current_frame_skin]
+        self._apply_frame_skin(random.choice(choices), save=True)
+
+    def _show_frame_skin_menu(self):
+        if getattr(self, "frame_skin_menu", None) is None:
+            self._build_frame_skin_menu()
+        x = self.frame_skin_btn.winfo_rootx()
+        y = self.frame_skin_btn.winfo_rooty() + self.frame_skin_btn.winfo_height()
+        try:
+            self.frame_skin_menu.tk_popup(x, y)
+        finally:
+            self.frame_skin_menu.grab_release()
 
     def _refresh_pin_button_style(self):
         t = self.theme
@@ -609,6 +967,7 @@ class AmelieNotepad:
     def _bind_events(self):
         self.root.bind("<Control-s>", lambda e: (self.save_file(), "break")[1])
         self.root.bind("<Control-o>", lambda e: (self.open_file_dialog(), "break")[1])
+        self.root.bind("<Control-r>", lambda e: (self.restore_opened_version(), "break")[1])
         self.root.bind("<Control-f>", lambda e: (self.toggle_search(), "break")[1])
         self.root.bind("<Control-g>", lambda e: (self.toggle_goto(), "break")[1])
         self.root.bind("<Control-t>", lambda e: (self.toggle_topmost(), "break")[1])
@@ -618,6 +977,7 @@ class AmelieNotepad:
         self.root.bind("<Escape>", self._on_escape)
         self.root.bind("<F2>", lambda e: (self.toggle_current_line_marker(), "break")[1])
         self.root.bind("<F3>", lambda e: (self.jump_next_marker(), "break")[1])
+        self.root.bind("<F5>", lambda e: (self.go_to_line_start(), "break")[1])
         self.root.bind("<FocusOut>", self._on_focus_out)
 
         self.text.unbind_class("Text", "<Control-e>")
@@ -975,6 +1335,8 @@ class AmelieNotepad:
     def _on_text_key_press(self, event):
         if event.state & 0x4 or event.state & 0x20000:
             return
+        if event.keysym in tuple(f"F{i}" for i in range(1, 25)):
+            return
         if self.protected_range:
             if event.keysym in ("Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R", "Caps_Lock", "Escape"):
                 return
@@ -1070,6 +1432,20 @@ class AmelieNotepad:
         else:
             self.marked_lines.add(cur_line)
         self._redraw_gutter()
+
+    def go_to_line_start(self):
+        """F5: put the cursor at the very start of the line last clicked on or highlighted."""
+        if self.protected_range:
+            idx = self.protected_range[0]
+        else:
+            idx = self.text.index("insert")
+        line = idx.split(".")[0]
+        self._clear_protected_highlight()
+        target = f"{line}.0"
+        self.text.mark_set("insert", target)
+        self.text.see(target)
+        self._redraw_gutter()
+        self._update_cursor_status()
 
     def jump_next_marker(self):
         if not self.marked_lines:
@@ -1284,6 +1660,7 @@ class AmelieNotepad:
 
         self.text.delete("1.0", tk.END)
         self.text.insert("1.0", content)
+        self.opened_text = self.text.get("1.0", "end-1c")
         self.text.edit_reset()
         self._set_saved_snapshot()
         self._update_title()
@@ -1291,6 +1668,32 @@ class AmelieNotepad:
         self.text.see("1.0")
         self._redraw_gutter()
         self._update_cursor_status()
+
+    def restore_opened_version(self):
+        """Put the file back exactly as it was when it was opened (Ctrl+Z undoes this)."""
+        if self.opened_text is None:
+            messagebox.showinfo("Restore", "Nothing to restore yet. Open a file first.", parent=self.root)
+            return
+        if self.text.get("1.0", "end-1c") == self.opened_text:
+            return
+        if not messagebox.askyesno(
+            "Restore opened version",
+            "Replace everything with the version from when you opened this file?\n\n"
+            "Your edits since then will be replaced (Ctrl+Z brings them back).",
+            parent=self.root,
+        ):
+            return
+        self._clear_protected_highlight()
+        self.text.edit_separator()
+        self.text.delete("1.0", tk.END)
+        self.text.insert("1.0", self.opened_text)
+        self.text.edit_separator()
+        self.marked_lines.clear()
+        self.text.mark_set("insert", "1.0")
+        self.text.see("1.0")
+        self._on_content_changed()
+        self._update_cursor_status()
+        self.text.focus_set()
 
     def save_file(self, silent=False):
         if not self.current_file:
@@ -1323,6 +1726,19 @@ class AmelieNotepad:
                 messagebox.showerror("Save Error", f"Could not save file:\n{exc}")
 
     def _on_close(self):
+        # Remember the last window size and position. Keep the last normal
+        # geometry when closing while maximized, and remember maximized state.
+        try:
+            state = self.root.state()
+            self.settings["window_state"] = "zoomed" if state == "zoomed" else "normal"
+            if state == "normal":
+                self.root.update_idletasks()
+                geometry = self.root.geometry()
+                if geometry and "x" in geometry:
+                    self.settings["window_geometry"] = geometry
+            self._save_settings()
+        except Exception:
+            pass
         self._stop_drag_scroll()
         if self._topmost_guard_job is not None:
             try:
