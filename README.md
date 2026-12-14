@@ -15,7 +15,6 @@ An ultra-lightweight (~14 MB RAM) custom code and text editor built with Python 
 * **Single-Instance Window & File-Switch Protection:** Opening another file from Windows Explorer forwards it into your existing window instead of spawning duplicate windows. If the window is minimized or in the background, it is restored and brought to the front with focus. If your current file has unsaved edits, it automatically saves and creates a backup before switching.
 * **Auto-Save & Rolling Backup History:** Automatically saves edits on file switch and exit, storing timestamped snapshots (`_onopen`, `_presave`, `_preswitch`) in a local `Backups/` folder.
 * **Pin & Skins:** A Pin button (`Ctrl + T`) keeps the window always on top, and two skins (Midnight Cyan and Warm Beech) are available. Both choices are remembered between sessions.
-* **Backs up the files on open and with a press confirm press you can restore bad programming**
 * **Standalone & Portable:** Compiles cleanly into a single-file Windows `.exe` (~14 MB RAM) with zero runtime dependencies.
 
 ## Keyboard Shortcuts
