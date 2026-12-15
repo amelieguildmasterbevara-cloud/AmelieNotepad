@@ -43,5 +43,5 @@ An ultra-lightweight (~14 MB RAM) custom code and text editor built with Python 
 
 ```bash
 pip install pyinstaller
-python -m PyInstaller --noconsole --clean --onefile --icon="AmelieNotepad.ico" --add-data "AmelieNotepad.ico;." --add-data "AmelieNotepad.png;." --name "AmelieNotepad" AmelieNotepad-v17.py
+python -m PyInstaller --noconsole --clean --onefile --icon="AmelieNotepad.ico" --add-data "AmelieNotepad.ico;." --add-data "AmelieNotepad.png;." --name "AmelieNotepad" AmelieNotepad-v20.py
 ```
