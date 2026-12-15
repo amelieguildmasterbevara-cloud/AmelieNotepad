@@ -1,1 +1,0 @@
-ultra-lightweight (~14 MB RAM) custom editor where nothing highlights unless you explicitly tell it to (Ctrl + Q for 1 word, Ctrl + E for a whole row, Ctrl + A / Alt + A for the whole file, or an intentional drag), protected against misclicks, with Alt-Tab auto-dismissing search/go-to bars, instant gutter markers, and rolling backups.
