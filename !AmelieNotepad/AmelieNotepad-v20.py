@@ -379,6 +379,7 @@ class AmelieNotepad:
         self.drag_scroll_job = None
         self.search_matches = []
         self.current_match_idx = -1
+        self._last_clipboard = ""
         self._topmost_guard_job = None
         self.opened_text = None
 
@@ -571,6 +572,7 @@ class AmelieNotepad:
         self.search_entry = tk.Entry(
             self.search_bar,
             textvariable=self.search_var,
+            exportselection=False,
             bg=t["bg_input"],
             fg=t["text_fg"],
             insertbackground=t["accent"],
@@ -580,6 +582,7 @@ class AmelieNotepad:
             font=self.ui_font,
             width=26,
         )
+
         self.search_entry.pack(side=tk.LEFT, padx=4, pady=4, ipady=2)
 
         self.search_prev_btn = tk.Button(self.search_bar, text="Prev", command=self.prev_match, **btn_style)
@@ -609,6 +612,7 @@ class AmelieNotepad:
         self.goto_entry = tk.Entry(
             self.goto_bar,
             textvariable=self.goto_var,
+            exportselection=False,
             bg=t["bg_input"],
             fg=t["text_fg"],
             insertbackground=t["accent"],
@@ -1020,11 +1024,14 @@ class AmelieNotepad:
         self.text.bind("<Configure>", lambda e: self._redraw_gutter())
         self.text.bind("<MouseWheel>", lambda e: self.root.after_idle(self._redraw_gutter))
 
-        self.gutter.bind("<Button-1>", self._on_gutter_click)
+                self.gutter.bind("<Button-1>", self._on_gutter_click)
 
         self.search_var.trace_add("write", lambda *_: self.update_search_matches())
+        self.root.bind("<Control-v>", self._on_root_paste)
+        self.root.bind("<Control-V>", self._on_root_paste)
         self.search_entry.bind("<Control-v>", self._on_search_paste)
         self.search_entry.bind("<Control-V>", self._on_search_paste)
+        self.search_entry.bind("<<Paste>>", self._on_search_paste)
         self.search_entry.bind("<Return>", self._on_search_return)
         self.search_entry.bind("<Shift-Return>", lambda e: (self.prev_match(), "break")[1])
         self.goto_entry.bind("<Return>", lambda e: (self.execute_goto(), "break")[1])
@@ -1336,20 +1343,77 @@ class AmelieNotepad:
         self._update_cursor_status()
         return "break"
 
+            def _set_win32_clipboard(self, text):
+        """Write text directly to Windows global memory so it survives closing the app."""
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            user32 = ctypes.windll.user32
+            kernel32 = ctypes.windll.kernel32
+
+            CF_UNICODETEXT = 13
+            GMEM_MOVEABLE = 0x0002
+
+            user32.OpenClipboard.argtypes = [wintypes.HWND]
+            user32.OpenClipboard.restype = wintypes.BOOL
+            user32.EmptyClipboard.restype = wintypes.BOOL
+            user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+            user32.SetClipboardData.restype = wintypes.HANDLE
+            user32.CloseClipboard.restype = wintypes.BOOL
+
+            kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+            kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+            kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+            kernel32.GlobalLock.restype = wintypes.LPVOID
+            kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+
+            win_text = text.replace("\r\n", "\n").replace("\n", "\r\n")
+            raw = win_text.encode("utf-16-le") + b"\x00\x00"
+
+            h_mem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(raw))
+            if not h_mem:
+                return False
+            ptr = kernel32.GlobalLock(h_mem)
+            if not ptr:
+                return False
+            ctypes.memmove(ptr, raw, len(raw))
+            kernel32.GlobalUnlock(h_mem)
+
+            if not user32.OpenClipboard(self._get_top_hwnd()):
+                return False
+            try:
+                user32.EmptyClipboard()
+                user32.SetClipboardData(CF_UNICODETEXT, h_mem)
+            finally:
+                user32.CloseClipboard()
+            return True
+        except Exception:
+            return False
+
     def _copy_protected_or_sel(self, event=None):
+        if event and event.widget in (self.search_entry, self.goto_entry):
+            return
+        txt = ""
         if self.protected_range:
             start, end = self.protected_range
             txt = self.text.get(start, end)
-            self.root.clipboard_clear()
-            self.root.clipboard_append(txt)
-            return "break"
+        elif self.text.tag_ranges("sel"):
+            txt = self.text.get(tk.SEL_FIRST, tk.SEL_LAST)
+
+        if txt:
+            self._last_clipboard = txt
+            if not self._set_win32_clipboard(txt):
+                self.root.clipboard_clear()
+                self.root.clipboard_append(txt)
+                self.root.update()
+        return "break"
 
     def _paste_replace_protected(self, event=None):
         if self.protected_range:
             start, end = self.protected_range
-            try:
-                clip = self.root.clipboard_get()
-            except tk.TclError:
+            clip = self._get_clipboard_text_safe()
+            if not clip:
                 return "break"
             self.text.delete(start, end)
             self.text.insert(start, clip)
@@ -1492,9 +1556,46 @@ class AmelieNotepad:
         self.marked_lines = valid_marks
         self.text.tag_lower("marked_line")
 
+                def _on_root_paste(self, event=None):
+        # If the search bar is open and focus hasn't settled on self.text, route Ctrl+V straight to search.
+        if self.search_bar.winfo_ismapped() and event.widget is not self.text:
+            self.search_entry.focus_force()
+            return self._on_search_paste(event)
+
+    def _get_clipboard_text_safe(self):
+        import time
+        for _ in range(5):
+            try:
+                clip = self.root.clipboard_get()
+                if clip:
+                    self._last_clipboard = clip
+                    return clip
+            except tk.TclError:
+                time.sleep(0.015)
+        return self._last_clipboard
+
     def _on_search_paste(self, event=None):
-        # Let Tk perform the normal Entry paste first, then inspect the completed query.
+        clip = self._get_clipboard_text_safe()
+        if not clip:
+            return "break"
+
+        clip = clip.replace("\r\n", "\n")
+
+        if self.search_entry.selection_present():
+            sel_first = self.search_entry.index(tk.SEL_FIRST)
+            sel_last = self.search_entry.index(tk.SEL_LAST)
+            current = self.search_var.get()
+            ins = sel_first
+            new_query = current[:sel_first] + clip + current[sel_last:]
+        else:
+            ins = self.search_entry.index(tk.INSERT)
+            current = self.search_var.get()
+            new_query = current[:ins] + clip + current[ins:]
+
+        self.search_var.set(new_query)
+        self.search_entry.icursor(ins + len(clip))
         self.root.after_idle(self._finish_unique_search_paste)
+        return "break"
 
     def _finish_unique_search_paste(self):
         if not self.search_bar.winfo_ismapped():
@@ -1534,7 +1635,8 @@ class AmelieNotepad:
             self.hide_goto(restore_text_focus=False)
             self.search_bar.pack(side=tk.TOP, fill=tk.X, after=self.top_bar)
             self.search_border.pack(side=tk.TOP, fill=tk.X, after=self.search_bar)
-            self.search_entry.focus_set()
+            self.search_bar.update_idletasks()
+            self.search_entry.focus_force()
             self.search_entry.select_range(0, tk.END)
             self.update_search_matches()
 
