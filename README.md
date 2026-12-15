@@ -2,7 +2,7 @@
 
 # AmelieNotepad
 
-An ultra-lightweight (~14 MB RAM) custom code and text editor built with Python and Tkinter, tailored for fast World of Warcraft addon editing (`.lua`, `.toc`, `.txt`). **Nothing highlights unless you explicitly tell it to**, misclicks can't move your cursor or clear a selection, search and go-to bars dismiss themselves when you leave the window, and rolling backups keep your work safe.
+An ultra-lightweight (~14 MB RAM) custom code and text editor built with Python and Tkinter, tailored for fast World of Warcraft addon editing (`.lua`, `.toc`, `.txt`). **Nothing highlights unless you explicitly tell it to**, misclicks can't move your cursor or clear a selection, Best search available - Can search One word, Functions & even Blocks. And go-to bars - dismisses themselves when you leave the window, and rolling backups keep your work safe.
 
 ## Key Features
 
