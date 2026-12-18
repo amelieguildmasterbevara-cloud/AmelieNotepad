@@ -21,6 +21,7 @@ dismisses the bars so your editor view is never obstructed when you return.
 * **Auto-Save & Rolling Backup History:** Automatically saves edits on file switch and exit, storing timestamped snapshots (`_onopen`, `_presave`, `_preswitch`) in a local `Backups/` folder.
 * **Pin & Skins:** A Pin button (`Ctrl + T`) keeps the window always on top, and hundreds of skins are vailable. Choices and positions are remembered on startup.
 * **Standalone & Portable:** Compiles cleanly into a single-file Windows `.exe` (~14 MB RAM) with zero runtime dependencies.
+* **Bear:** Toggleable bear that does nothing but lets you simulate having clicked the highlights.
 
 ## Keyboard Shortcuts
 
