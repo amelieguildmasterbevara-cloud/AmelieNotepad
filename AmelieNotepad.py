@@ -351,6 +351,7 @@ class AmelieNotepad:
         self.drag_scroll_job = None
         self.search_matches = []
         self.current_match_idx = -1
+        self._last_search_match = None
         self._last_clipboard = ""
         self._topmost_guard_job = None
         self._focus_lost_at = 0.0
@@ -956,6 +957,7 @@ class AmelieNotepad:
             scrollbar.configure_palette(s["scroll_trough"], s["scroll_thumb"], s["scroll_active"], s["border"])
 
         self.text.tag_configure("protected_hl", background=s["highlight_bg"], foreground=s["highlight_fg"])
+        self.text.tag_configure("protected_hl_blur", background=s["highlight_bg"], foreground=s["highlight_fg"])
         self.text.tag_configure("marked_line", background=s["marker_row_bg"])
         self.text.tag_configure("search_hit", background=s["search_hit_bg"], foreground=s["search_hit_fg"])
         self.text.tag_configure("search_active", background=s["search_active_bg"], foreground=s["search_active_fg"])
@@ -1051,7 +1053,8 @@ class AmelieNotepad:
         self.root.bind("<F2>", lambda e: (self.toggle_current_line_marker(), "break")[1])
         self.root.bind("<F3>", lambda e: (self.jump_next_marker(), "break")[1])
         self.root.bind("<F5>", lambda e: (self.go_to_line_start(), "break")[1])
-        self.root.bind("<FocusOut>", self._on_focus_out)
+        self.root.bind("<FocusOut>", self._on_root_focus_out)
+        self.root.bind("<FocusIn>", self._on_root_focus_in)
 
         for seq in ("<Control-e>", "<Control-q>", "<Double-Button-1>", "<Triple-Button-1>", "<B1-Motion>", "<B1-Leave>", "<B1-Enter>"):
             self.text.unbind_class("Text", seq)
@@ -1088,30 +1091,70 @@ class AmelieNotepad:
         self.root.bind("<" + "Map" + ">", self._on_window_map)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
-    def _on_focus_out(self, _event):
-        self.root.after(5, self._check_focus_lost)
+    def _on_root_focus_out(self, event):
+        if event.widget is not self.root:
+            return
+        self.root.after(25, self._check_focus_lost)
+
+    def _on_root_focus_in(self, event):
+        if event.widget is not self.root:
+            return
+        self._refocus_pending = False
+        self._focus_lost_at = 0.0
+        if self.protected_range:
+            self.root.after_idle(self._reapply_protected_highlight)
 
     def _check_focus_lost(self):
         try:
-            if self.root.focus_displayof() is None:
+            focus_widget = self.root.focus_get()
+            if focus_widget is None or self.root.focus_displayof() is None:
                 self._focus_lost_at = time.monotonic()
                 self._refocus_pending = True
-                self.hide_search(restore_text_focus=False)
-                self.hide_goto(restore_text_focus=False)
                 if self.protected_range:
-                    self._reapply_protected_highlight()
+                    self._apply_protected_highlight_blur()
+                self.hide_search(restore_text_focus=False, clear_tags=False)
+                self.hide_goto(restore_text_focus=False)
                 if self.always_on_top:
                     self.root.attributes("-topmost", True)
                     self._set_win32_topmost(True)
         except Exception:
             pass
 
+    def _focus_editor_only(self, _event=None):
+        self._focus_lost_at = 0.0
+        self._refocus_pending = False
+        if self.search_bar.winfo_ismapped() and not self.search_matches and self.search_var.get().strip():
+            self.update_search_matches()
+        matches = list(self.search_matches)
+        idx = self.current_match_idx if 0 <= self.current_match_idx < len(matches) else (0 if matches else -1)
+        target_match = matches[idx] if idx != -1 else getattr(self, "_last_search_match", None)
+        self.hide_search(restore_text_focus=False)
+        self.hide_goto(restore_text_focus=False)
+        self.search_matches = []
+        self.current_match_idx = -1
+        self._last_search_match = None
+        self.text.focus_set()
+        if target_match:
+            start, end = target_match
+            self.text.tag_remove("search_hit", "1.0", tk.END)
+            self.text.tag_remove("search_active", "1.0", tk.END)
+            self._clear_protected_highlight()
+            self._apply_protected_range(start, end)
+            self.text.mark_set("insert", end)
+            self.text.see(start)
+            self.root.after_idle(self._reapply_protected_highlight)
+        elif self.protected_range:
+            self._reapply_protected_highlight()
+        return "break"
+
     def _reapply_protected_highlight(self):
         if self.protected_range:
             s, e = self.protected_range
             self.text.tag_remove("sel", "1.0", "end")
+            self.text.tag_remove("protected_hl_blur", "1.0", "end")
             self.text.tag_add("protected_hl", s, e)
             self.text.tag_raise("protected_hl")
+            self.text.tag_lower("marked_line")
 
     def _on_escape(self, _event=None):
         if self.search_bar.winfo_ismapped() or self.goto_bar.winfo_ismapped():
@@ -1125,6 +1168,7 @@ class AmelieNotepad:
     def _clear_protected_highlight(self):
         self.protected_range = None
         self.text.tag_remove("protected_hl", "1.0", tk.END)
+        self.text.tag_remove("protected_hl_blur", "1.0", tk.END)
         self.text.tag_remove("sel", "1.0", tk.END)
         self._update_cursor_status()
 
@@ -1135,6 +1179,7 @@ class AmelieNotepad:
             start_idx, end_idx = end_idx, start_idx
         self.protected_range = (start_idx, end_idx)
         self.text.tag_remove("protected_hl", "1.0", tk.END)
+        self.text.tag_remove("protected_hl_blur", "1.0", tk.END)
         self.text.tag_add("protected_hl", start_idx, end_idx)
         self.text.tag_raise("protected_hl")
         self.text.tag_remove("sel", "1.0", tk.END)
@@ -1253,22 +1298,106 @@ class AmelieNotepad:
             self._redraw_gutter()
         self.drag_scroll_job = self.root.after(16, self._drag_scroll_tick)
 
+    def _is_window_active(self):
+        if sys.platform == "win32":
+            try:
+                import ctypes
+                fg = ctypes.windll.user32.GetForegroundWindow()
+                return fg == self._get_top_hwnd()
+            except Exception:
+                pass
+        return self.root.focus_displayof() is not None
+
+    def _on_root_focus_out(self, event):
+        if event.widget is not self.root:
+            return
+        self.root.after(30, self._check_focus_lost)
+
+    def _on_root_focus_in(self, event):
+        if event.widget is not self.root:
+            return
+        self._refocus_pending = False
+        self._focus_lost_at = 0.0
+        if self.protected_range:
+            self.root.after_idle(self._reapply_protected_highlight)
+
+    def hide_search(self, restore_text_focus=True, clear_tags=True):
+        if getattr(self, "_search_debounce_job", None) is not None:
+            try:
+                self.root.after_cancel(self._search_debounce_job)
+            except Exception:
+                pass
+            self._search_debounce_job = None
+        if self.search_matches:
+            idx = self.current_match_idx if 0 <= self.current_match_idx < len(self.search_matches) else 0
+            self._last_search_match = self.search_matches[idx]
+        if self.search_bar.winfo_ismapped():
+            self.search_bar.pack_forget()
+            self.search_border.pack_forget()
+            if clear_tags:
+                self.text.tag_remove("search_hit", "1.0", tk.END)
+                self.text.tag_remove("search_active", "1.0", tk.END)
+            if restore_text_focus:
+                self.text.focus_set()
+
+    def _apply_protected_highlight_blur(self):
+        if not self.protected_range:
+            return
+        s, e = self.protected_range
+        hl = self.skin["highlight_bg"]
+        fg = self.skin["highlight_fg"]
+        self.text.tag_configure("protected_hl", background=hl, foreground=fg)
+        self.text.tag_configure("protected_hl_blur", background=hl, foreground=fg)
+        self.text.tag_remove("sel", "1.0", "end")
+        self.text.tag_remove("protected_hl_blur", "1.0", "end")
+        self.text.tag_add("protected_hl", s, e)
+        self.text.tag_raise("protected_hl")
+        self.text.tag_lower("marked_line")
+        self.root.after(20, lambda: self._reapply_protected_highlight() if self.protected_range else None)
+        hl = self.skin["highlight_bg"]
+        fg = self.skin["highlight_fg"]
+        self.text.tag_configure("protected_hl", background=hl, foreground=fg)
+        self.text.tag_configure("protected_hl_blur", background=hl, foreground=fg)
+        self.text.tag_remove("sel", "1.0", "end")
+        self.text.tag_remove("protected_hl_blur", "1.0", "end")
+        self.text.tag_add("protected_hl", s, e)
+        self.text.tag_raise("protected_hl")
+        self.text.tag_lower("marked_line")
+
+    def _reapply_protected_highlight(self):
+        if self.protected_range:
+            s, e = self.protected_range
+            self.text.tag_remove("sel", "1.0", "end")
+            self.text.tag_remove("protected_hl_blur", "1.0", "end")
+            self.text.tag_add("protected_hl", s, e)
+            self.text.tag_raise("protected_hl")
+            self.text.tag_lower("marked_line")
+
     def _on_text_mouse_down(self, event):
-        was_unfocused = self._refocus_pending or (self.root.focus_displayof() is None)
-        self.hide_search(restore_text_focus=False)
+        self.hide_search(restore_text_focus=False, clear_tags=False)
         self.hide_goto(restore_text_focus=False)
         self._refocus_pending = False
         self._focus_lost_at = 0.0
-        self.text.focus_set()
-        if self.protected_range and (was_unfocused or self._is_click_inside_protected_geometry(event)):
+        clicked_idx = self.text.index(f"@{event.x},{event.y}")
+        if self.protected_range and self._is_click_inside_protected_geometry(event):
             _start, end = self.protected_range
+            if not self._is_window_active():
+                self._bring_to_front()
+            self.text.focus_set()
             self._reapply_protected_highlight()
             self.text.mark_set("insert", end)
+            self._update_cursor_status()
             return "break"
-        clicked_idx = self.text.index(f"@{event.x},{event.y}")
-        for match_start, match_end in self.search_matches:
+        self.text.focus_set()
+        for i, (match_start, match_end) in enumerate(self.search_matches):
             if self.text.compare(match_start, "<=", clicked_idx) and self.text.compare(clicked_idx, "<", match_end):
+                self.text.tag_remove("search_hit", match_start, match_end)
+                self.text.tag_remove("search_active", match_start, match_end)
+                self.search_matches.pop(i)
+                self.current_match_idx = -1
+                self._last_search_match = None
                 self._apply_protected_range(match_start, match_end)
+                self.text.mark_set("insert", match_end)
                 return "break"
         self._clear_protected_highlight()
         self.is_dragging = True
@@ -1474,10 +1603,25 @@ class AmelieNotepad:
     def _focus_editor_only(self, _event=None):
         self._focus_lost_at = 0.0
         self._refocus_pending = False
+        if self.search_bar.winfo_ismapped() and not self.search_matches and self.search_var.get().strip():
+            self.update_search_matches()
+        matches = list(self.search_matches)
+        idx = self.current_match_idx if 0 <= self.current_match_idx < len(matches) else (0 if matches else -1)
+        target_match = matches[idx] if idx != -1 else getattr(self, "_last_search_match", None)
         self.hide_search(restore_text_focus=False)
         self.hide_goto(restore_text_focus=False)
+        self.search_matches = []
+        self.current_match_idx = -1
+        self._last_search_match = None
         self.text.focus_set()
-        if self.protected_range:
+        if target_match:
+            start, end = target_match
+            self._clear_protected_highlight()
+            self._apply_protected_range(start, end)
+            self.text.mark_set("insert", end)
+            self.text.see(start)
+            self.root.after_idle(self._reapply_protected_highlight)
+        elif self.protected_range:
             self._reapply_protected_highlight()
         return "break"
 
@@ -1589,20 +1733,7 @@ class AmelieNotepad:
             self.search_entry.select_range(0, tk.END)
             self.update_search_matches()
 
-    def hide_search(self, restore_text_focus=True):
-        if getattr(self, "_search_debounce_job", None) is not None:
-            try:
-                self.root.after_cancel(self._search_debounce_job)
-            except Exception:
-                pass
-            self._search_debounce_job = None
-        if self.search_bar.winfo_ismapped():
-            self.search_bar.pack_forget()
-            self.search_border.pack_forget()
-            self.text.tag_remove("search_hit", "1.0", tk.END)
-            self.text.tag_remove("search_active", "1.0", tk.END)
-            if restore_text_focus:
-                self.text.focus_set()
+    
 
     def _schedule_search_update(self, delay_ms=140):
         if getattr(self, "_search_debounce_job", None) is not None:
