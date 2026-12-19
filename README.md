@@ -2,7 +2,7 @@
 
 # AmelieNotepad
 
-An ultra-lightweight (~30 MB RAM) custom code and text editor CTRL-C and CTRL-V friendly all in purpose braindead slave to AI text editor.
+An ultra-lightweight (~30 MB RAM) custom code and text editor CTRL-C and CTRL-V friendly all in purpose braindead slave to AI text editor. Floating bear trigger, skin-driven scrollbars, custom protected highlights, and exact focus-loss rules
 
 ## Key Features
 
