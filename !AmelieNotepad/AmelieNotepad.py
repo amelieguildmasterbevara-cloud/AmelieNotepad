@@ -1,0 +1,1661 @@
+import os
+import sys
+import json
+import glob
+import socket
+import threading
+import datetime
+import time
+import tkinter as tk
+from tkinter import filedialog, messagebox
+
+APP_PORT = 47891
+DEFAULT_SKIN = "amelie_cyber_cyan"
+OPACITY_STEPS = (0.60, 0.72, 0.82, 0.90, 1.0)
+
+# Futuristic skins inspired by the AMELIE // DESKTOP WORKSPACE artwork,
+# each with a default see-through alpha level.
+SKINS = {
+    "amelie_cyber_cyan": {
+        "label": "Amelie Cyan",
+        "alpha": 0.82,
+        "bg_main": "#0b101a",
+        "bg_panel": "#111827",
+        "bg_input": "#182236",
+        "border": "#2ad4eb",
+        "gutter_bg": "#0e1522",
+        "gutter_divider": "#1d2d44",
+        "accent": "#38e8ff",
+        "text_fg": "#e6f3ff",
+        "muted_fg": "#6b859e",
+        "highlight_bg": "#2ad4eb",
+        "highlight_fg": "#06101a",
+        "marker_row_bg": "#12293b",
+        "search_hit_bg": "#1b3f5c",
+        "search_hit_fg": "#dff7ff",
+        "search_active_bg": "#f59e0b",
+        "search_active_fg": "#0b101a",
+        "pill_active_fg": "#06101a",
+        "status_ok_fg": "#34d399",
+        "scroll_trough": "#0e1522",
+        "scroll_thumb": "#24546b",
+        "scroll_active": "#38e8ff",
+        "title_fg": "#e6f3ff",
+        "editor_font": ("Cascadia Mono", 11),
+        "gutter_font": ("Cascadia Mono", 10),
+        "ui_font": ("Segoe UI", 9),
+        "ui_font_bold": ("Segoe UI", 9, "bold"),
+        "line_spacing": 2,
+        "frame_thickness": 2,
+    },
+    "neon_violet_grid": {
+        "label": "Neon Violet",
+        "alpha": 0.80,
+        "bg_main": "#0d0917",
+        "bg_panel": "#161026",
+        "bg_input": "#22183a",
+        "border": "#c04dff",
+        "gutter_bg": "#120c20",
+        "gutter_divider": "#2c1d4d",
+        "accent": "#e879f9",
+        "text_fg": "#f5ebff",
+        "muted_fg": "#9479b8",
+        "highlight_bg": "#c04dff",
+        "highlight_fg": "#12061c",
+        "marker_row_bg": "#26143d",
+        "search_hit_bg": "#3b1d5e",
+        "search_hit_fg": "#fae8ff",
+        "search_active_bg": "#38e8ff",
+        "search_active_fg": "#07131c",
+        "pill_active_fg": "#12061c",
+        "status_ok_fg": "#38e8ff",
+        "scroll_trough": "#120c20",
+        "scroll_thumb": "#5c2d82",
+        "scroll_active": "#e879f9",
+        "title_fg": "#f5ebff",
+        "editor_font": ("Consolas", 12),
+        "gutter_font": ("Consolas", 11),
+        "ui_font": ("Segoe UI", 9, "bold"),
+        "ui_font_bold": ("Segoe UI", 9, "bold"),
+        "line_spacing": 3,
+        "frame_thickness": 2,
+    },
+    "amber_circuit": {
+        "label": "Amber Circuit",
+        "alpha": 0.85,
+        "bg_main": "#120e0a",
+        "bg_panel": "#1c1610",
+        "bg_input": "#292017",
+        "border": "#f59e0b",
+        "gutter_bg": "#17120d",
+        "gutter_divider": "#3b2c1b",
+        "accent": "#fbbf24",
+        "text_fg": "#fff4e0",
+        "muted_fg": "#a88d68",
+        "highlight_bg": "#f59e0b",
+        "highlight_fg": "#170f04",
+        "marker_row_bg": "#2e210e",
+        "search_hit_bg": "#473112",
+        "search_hit_fg": "#fef3c7",
+        "search_active_bg": "#2ad4eb",
+        "search_active_fg": "#07131c",
+        "pill_active_fg": "#170f04",
+        "status_ok_fg": "#fbbf24",
+        "scroll_trough": "#17120d",
+        "scroll_thumb": "#6e4b16",
+        "scroll_active": "#fbbf24",
+        "title_fg": "#fff4e0",
+        "editor_font": ("Consolas", 11),
+        "gutter_font": ("Consolas", 10),
+        "ui_font": ("Consolas", 9),
+        "ui_font_bold": ("Consolas", 9, "bold"),
+        "line_spacing": 1,
+        "frame_thickness": 2,
+    },
+    "emerald_trace": {
+        "label": "Emerald Trace",
+        "alpha": 0.82,
+        "bg_main": "#071311",
+        "bg_panel": "#0d1f1b",
+        "bg_input": "#142e28",
+        "border": "#10b981",
+        "gutter_bg": "#0a1916",
+        "gutter_divider": "#1c4239",
+        "accent": "#34d399",
+        "text_fg": "#e3fff6",
+        "muted_fg": "#669989",
+        "highlight_bg": "#10b981",
+        "highlight_fg": "#04140f",
+        "marker_row_bg": "#0f2e25",
+        "search_hit_bg": "#154235",
+        "search_hit_fg": "#d1fae5",
+        "search_active_bg": "#fbbf24",
+        "search_active_fg": "#170f04",
+        "pill_active_fg": "#04140f",
+        "status_ok_fg": "#38e8ff",
+        "scroll_trough": "#0a1916",
+        "scroll_thumb": "#1d634d",
+        "scroll_active": "#34d399",
+        "title_fg": "#e3fff6",
+        "editor_font": ("Cascadia Mono", 12),
+        "gutter_font": ("Cascadia Mono", 11),
+        "ui_font": ("Segoe UI", 9),
+        "ui_font_bold": ("Segoe UI", 9, "bold"),
+        "line_spacing": 2,
+        "frame_thickness": 2,
+    },
+}
+
+SKIN_ORDER = list(SKINS.keys())
+
+
+def get_app_dir():
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def get_resource_dir():
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return sys._MEIPASS
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def forward_to_existing_instance(filepath):
+    try:
+        import ctypes
+        ctypes.windll.user32.AllowSetForegroundWindow(0xFFFFFFFF)
+    except Exception:
+        pass
+    try:
+        with socket.create_connection(("127.0.0.1", APP_PORT), timeout=0.35) as sock:
+            payload = filepath if filepath else "__FOCUS__"
+            sock.sendall(payload.encode("utf-8"))
+        return True
+    except Exception:
+        return False
+
+
+class SkinScrollbar(tk.Canvas):
+    """Canvas-drawn scrollbar driven entirely by the active skin."""
+    def __init__(self, master, orient, command=None, **kwargs):
+        self.orient = orient
+        self.command = command
+        self.first = 0.0
+        self.last = 1.0
+        self.trough_color = "#0e1522"
+        self.thumb_color = "#24546b"
+        self.active_color = "#38e8ff"
+        self.border_color = "#2ad4eb"
+        self._drag_offset = None
+        size = 14
+        super().__init__(
+            master,
+            width=size if orient == tk.VERTICAL else 1,
+            height=size if orient == tk.HORIZONTAL else 1,
+            bg=self.trough_color,
+            bd=0,
+            highlightthickness=0,
+            relief=tk.FLAT,
+            **kwargs,
+        )
+        self.bind("<Configure>", self._draw)
+        self.bind("<Button-1>", self._press)
+        self.bind("<B1-Motion>", self._drag)
+        self.bind("<ButtonRelease-1>", self._release)
+        self.bind("<Enter>", self._enter)
+        self.bind("<Leave>", self._leave)
+        self._hover = False
+
+    def configure_palette(self, trough, thumb, active, border):
+        self.trough_color, self.thumb_color = trough, thumb
+        self.active_color, self.border_color = active, border
+        self.configure(bg=trough)
+        self._draw()
+
+    def set(self, first, last):
+        try:
+            self.first, self.last = float(first), float(last)
+        except (TypeError, ValueError):
+            self.first, self.last = 0.0, 1.0
+        self._draw()
+
+    def _geometry(self):
+        length = self.winfo_height() if self.orient == tk.VERTICAL else self.winfo_width()
+        cross = self.winfo_width() if self.orient == tk.VERTICAL else self.winfo_height()
+        length = max(1, length)
+        start = int(self.first * length)
+        end = int(self.last * length)
+        min_thumb = min(24, length)
+        if end - start < min_thumb:
+            end = min(length, start + min_thumb)
+        start = max(0, min(start, max(0, length - min_thumb)))
+        return length, cross, start, max(start + 1, end)
+
+    def _draw(self, _event=None):
+        if not self.winfo_exists():
+            return
+        self.delete("all")
+        length, cross, start, end = self._geometry()
+        pad = 2
+        fill = self.active_color if self._hover else self.thumb_color
+        if self.orient == tk.VERTICAL:
+            self.create_rectangle(pad, start + 1, max(pad + 1, cross - pad), end - 1,
+                                  fill=fill, outline=self.border_color, width=1)
+        else:
+            self.create_rectangle(start + 1, pad, end - 1, max(pad + 1, cross - pad),
+                                  fill=fill, outline=self.border_color, width=1)
+
+    def _position(self, event):
+        return event.y if self.orient == tk.VERTICAL else event.x
+
+    def _press(self, event):
+        if self.winfo_toplevel().focus_displayof() is None:
+            self._drag_offset = None
+            return "break"
+        length, _cross, start, end = self._geometry()
+        pos = self._position(event)
+        if start <= pos <= end:
+            self._drag_offset = pos - start
+        elif self.command:
+            target = max(0.0, min(1.0, pos / max(1, length)))
+            self.command("moveto", target)
+            self._drag_offset = (end - start) // 2
+
+    def _drag(self, event):
+        if self.winfo_toplevel().focus_displayof() is None or self._drag_offset is None or not self.command:
+            return "break"
+        length, _cross, _start, end = self._geometry()
+        thumb_len = max(1, end - _start)
+        pos = self._position(event) - self._drag_offset
+        fraction = max(0.0, min(1.0, pos / max(1, length - thumb_len)))
+        self.command("moveto", fraction)
+
+    def _release(self, _event):
+        self._drag_offset = None
+
+    def _enter(self, _event):
+        self._hover = True
+        self._draw()
+
+    def _leave(self, _event):
+        self._hover = False
+        self._draw()
+
+
+class AmelieNotepad:
+    def __init__(self, root, initial_file=None):
+        self.root = root
+        self.app_dir = get_app_dir()
+        self.res_dir = get_resource_dir()
+        self.backup_dir = os.path.join(self.app_dir, "Backups")
+        self.settings_path = os.path.join(self.app_dir, "AmelieNotepad_settings.json")
+        os.makedirs(self.backup_dir, exist_ok=True)
+
+        self.settings = self._load_settings()
+        self.current_skin_key = self.settings.get("skin", DEFAULT_SKIN)
+        if self.current_skin_key not in SKINS:
+            self.current_skin_key = DEFAULT_SKIN
+        default_alpha = SKINS[self.current_skin_key].get("alpha", 0.85)
+        try:
+            self.opacity = max(0.25, min(1.0, float(self.settings.get("opacity", default_alpha))))
+        except (TypeError, ValueError):
+            self.opacity = default_alpha
+        self.always_on_top = bool(self.settings.get("always_on_top", True))
+        self.bear_toggle_on = bool(self.settings.get("bear_toggle_on", False))
+
+        self.current_file = None
+        self.saved_lines = []
+        self.marked_lines = set()
+        self.protected_range = None
+        self.is_dragging = False
+        self.drag_anchor = None
+        self.drag_last_x = 0
+        self.drag_last_y = 0
+        self.drag_scroll_job = None
+        self.search_matches = []
+        self.current_match_idx = -1
+        self._last_clipboard = ""
+        self._topmost_guard_job = None
+        self._focus_lost_at = 0.0
+        self._refocus_pending = False
+        self.opened_text = None
+
+        self._win_drag_origin = None
+        self._resize_origin = None
+
+        skin = self.skin
+        self.editor_font = skin["editor_font"]
+        self.gutter_font = skin["gutter_font"]
+        self.ui_font = skin["ui_font"]
+        self.ui_font_bold = skin["ui_font_bold"]
+
+        self.root.title("AmelieNotepad")
+        self.root.overrideredirect(True)
+        self.root.geometry(self.settings.get("window_geometry", "980x660"))
+        self.root.minsize(640, 400)
+
+        self._apply_window_icons()
+        self._build_ui()
+        self._apply_skin(self.current_skin_key, save=False, use_skin_alpha=False)
+        self._apply_topmost(self.always_on_top, save=False)
+        self._bind_events()
+        self._start_ipc_server()
+        self._schedule_topmost_guard()
+
+        if initial_file and os.path.isfile(initial_file):
+            self.load_file(initial_file, skip_switch_save=True)
+        else:
+            self._set_saved_snapshot()
+            self._update_title()
+            self._redraw_gutter()
+            self._update_cursor_status()
+
+    @property
+    def skin(self):
+        return SKINS[self.current_skin_key]
+
+    def _load_settings(self):
+        try:
+            if os.path.isfile(self.settings_path):
+                with open(self.settings_path, "r", encoding="utf-8") as f:
+                    return json.load(f)
+        except Exception:
+            pass
+        return {}
+
+    def _save_settings(self):
+        try:
+            data = {
+                "skin": self.current_skin_key,
+                "opacity": self.opacity,
+                "always_on_top": self.always_on_top,
+                "bear_toggle_on": self.bear_toggle_on,
+                "window_geometry": self.settings.get("window_geometry", "980x660"),
+            }
+            with open(self.settings_path, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+        except Exception:
+            pass
+
+    def _resolve_font(self, preferred_font):
+        family = preferred_font[0]
+        rest = preferred_font[1:]
+        try:
+            import tkinter.font as tkfont
+            available = {f.lower() for f in tkfont.families(self.root)}
+            if family.lower() in available:
+                return (family, *rest)
+            for fallback in ("Cascadia Code", "Consolas", "Segoe UI"):
+                if fallback.lower() in available:
+                    return (fallback, *rest)
+        except Exception:
+            pass
+        return ("Consolas", *rest)
+
+    def _apply_window_icons(self):
+        png_path = os.path.join(self.res_dir, "AmelieNotepad.png")
+        if not os.path.isfile(png_path):
+            png_path = os.path.join(self.app_dir, "AmelieNotepad.png")
+
+        self._status_icon = None
+        self._bear_btn_icon = None
+        if os.path.isfile(png_path):
+            try:
+                full_img = tk.PhotoImage(file=png_path)
+                self._full_icon_img = full_img
+                factor = max(1, full_img.width() // 16)
+                self._status_icon = full_img.subsample(factor, factor)
+                btn_factor = max(1, full_img.width() // 96)
+                self._bear_btn_icon = full_img.subsample(btn_factor, btn_factor)
+            except Exception:
+                pass
+
+    def _get_top_hwnd(self):
+        try:
+            import ctypes
+            wid = self.root.winfo_id()
+            top = ctypes.windll.user32.GetAncestor(wid, 2)
+            return top if top else wid
+        except Exception:
+            return self.root.winfo_id()
+
+    def _build_ui(self):
+        s = self.skin
+
+        self.outer_frame = tk.Frame(self.root, bg=s["border"], bd=0, highlightthickness=0)
+        self.outer_frame.pack(fill=tk.BOTH, expand=True, padx=s["frame_thickness"], pady=s["frame_thickness"])
+
+        self.title_bar = tk.Frame(self.outer_frame, bg=s["bg_panel"], height=30)
+        self.title_bar.pack(side=tk.TOP, fill=tk.X)
+        self.title_bar.pack_propagate(False)
+
+        self.title_lbl = tk.Label(
+            self.title_bar,
+            text="AMELIE // DESKTOP WORKSPACE",
+            bg=s["bg_panel"],
+            fg=s["accent"],
+            font=s["ui_font_bold"],
+            cursor="fleur",
+        )
+        self.title_lbl.pack(side=tk.LEFT, padx=10)
+
+        win_btn_style = {
+            "bg": s["bg_panel"],
+            "fg": s["title_fg"],
+            "activebackground": s["bg_input"],
+            "activeforeground": s["accent"],
+            "bd": 0,
+            "padx": 10,
+            "pady": 2,
+            "font": s["ui_font_bold"],
+            "cursor": "hand2",
+        }
+        self.close_win_btn = tk.Button(self.title_bar, text="✕", command=self._on_close, **win_btn_style)
+        self.close_win_btn.pack(side=tk.RIGHT)
+        self.min_win_btn = tk.Button(self.title_bar, text="—", command=self._minimize_window, **win_btn_style)
+        self.min_win_btn.pack(side=tk.RIGHT)
+
+        self.top_bar = tk.Frame(self.outer_frame, bg=s["bg_panel"], height=34)
+        self.top_bar.pack(side=tk.TOP, fill=tk.X)
+        self.top_bar.pack_propagate(False)
+
+        self.top_border = tk.Frame(self.outer_frame, bg=s["border"], height=1)
+        self.top_border.pack(side=tk.TOP, fill=tk.X)
+
+        btn_style = {
+            "bg": s["bg_panel"],
+            "fg": s["text_fg"],
+            "activebackground": s["bg_input"],
+            "activeforeground": s["accent"],
+            "bd": 0,
+            "padx": 9,
+            "pady": 4,
+            "font": s["ui_font"],
+            "cursor": "hand2",
+        }
+
+        self.top_buttons = []
+        for label, cmd, pad in [
+            ("Open", self.open_file_dialog, (6, 2)),
+            ("Save As", self.save_as_file, 2),
+            ("Restore (Ctrl+R)", self.restore_opened_version, 2),
+        ]:
+            b = tk.Button(self.top_bar, text=label, command=cmd, **btn_style)
+            b.pack(side=tk.LEFT, padx=pad)
+            self.top_buttons.append(b)
+
+        self.pin_btn = tk.Button(self.top_bar, text="Pin: ON", command=self.toggle_topmost, **btn_style)
+        self.pin_btn.pack(side=tk.LEFT, padx=2)
+
+        self.skin_btn = tk.Button(self.top_bar, text="Skin: Amelie Cyan", command=self._show_skin_menu, **btn_style)
+        self.skin_btn.pack(side=tk.LEFT, padx=2)
+
+        self.opacity_btn = tk.Button(
+            self.top_bar,
+            text=f"See-Through: {int(round(self.opacity * 100))}%",
+            command=self.cycle_opacity,
+            **btn_style,
+        )
+        self.opacity_btn.pack(side=tk.LEFT, padx=2)
+
+        self.bear_toggle_btn = tk.Button(
+            self.top_bar,
+            text="Bear: ON" if self.bear_toggle_on else "Bear: OFF",
+            command=self._toggle_bear_in_editor,
+            **btn_style,
+        )
+        self.bear_toggle_btn.pack(side=tk.RIGHT, padx=6)
+
+        self.top_hint = tk.Label(self.top_bar, text="", bg=s["bg_panel"], fg=s["muted_fg"], font=s["ui_font"])
+        self.top_hint.pack(side=tk.RIGHT, padx=4)
+
+        self.search_bar = tk.Frame(self.outer_frame, bg=s["bg_panel"])
+        self.search_border = tk.Frame(self.outer_frame, bg=s["border"], height=1)
+
+        self.search_lbl = tk.Label(self.search_bar, text="Find:", bg=s["bg_panel"], fg=s["accent"], font=s["ui_font_bold"])
+        self.search_lbl.pack(side=tk.LEFT, padx=(10, 4), pady=4)
+
+        self.search_var = tk.StringVar()
+        self.search_entry = tk.Entry(
+            self.search_bar, textvariable=self.search_var, exportselection=False,
+            bg=s["bg_input"], fg=s["text_fg"], insertbackground=s["accent"],
+            selectbackground=s["highlight_bg"], selectforeground=s["highlight_fg"],
+            relief=tk.FLAT, font=s["ui_font"], width=26,
+        )
+        self.search_entry.pack(side=tk.LEFT, padx=4, pady=4, ipady=2)
+
+        self.search_prev_btn = tk.Button(self.search_bar, text="Prev", command=self.prev_match, **btn_style)
+        self.search_prev_btn.pack(side=tk.LEFT, padx=1)
+        self.search_next_btn = tk.Button(self.search_bar, text="Next", command=self.next_match, **btn_style)
+        self.search_next_btn.pack(side=tk.LEFT, padx=1)
+
+        self.search_count_lbl = tk.Label(self.search_bar, text="0 matches", bg=s["bg_panel"], fg=s["muted_fg"], font=s["ui_font"])
+        self.search_count_lbl.pack(side=tk.LEFT, padx=6)
+
+        self.search_pills_frame = tk.Frame(self.search_bar, bg=s["bg_panel"])
+        self.search_pills_frame.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=4)
+
+        self.search_close_btn = tk.Button(self.search_bar, text="✕", command=self.hide_search, **btn_style)
+        self.search_close_btn.pack(side=tk.RIGHT, padx=6)
+
+        self.goto_bar = tk.Frame(self.outer_frame, bg=s["bg_panel"])
+        self.goto_border = tk.Frame(self.outer_frame, bg=s["border"], height=1)
+
+        self.goto_lbl = tk.Label(self.goto_bar, text="Go to line:", bg=s["bg_panel"], fg=s["accent"], font=s["ui_font_bold"])
+        self.goto_lbl.pack(side=tk.LEFT, padx=(10, 4), pady=4)
+
+        self.goto_var = tk.StringVar()
+        self.goto_entry = tk.Entry(
+            self.goto_bar, textvariable=self.goto_var, exportselection=False,
+            bg=s["bg_input"], fg=s["text_fg"], insertbackground=s["accent"],
+            selectbackground=s["highlight_bg"], selectforeground=s["highlight_fg"],
+            relief=tk.FLAT, font=s["ui_font"], width=12,
+        )
+        self.goto_entry.pack(side=tk.LEFT, padx=4, pady=4, ipady=2)
+
+        self.goto_jump_btn = tk.Button(self.goto_bar, text="Jump", command=self.execute_goto, **btn_style)
+        self.goto_jump_btn.pack(side=tk.LEFT, padx=2)
+        self.goto_close_btn = tk.Button(self.goto_bar, text="✕", command=self.hide_goto, **btn_style)
+        self.goto_close_btn.pack(side=tk.RIGHT, padx=6)
+
+        self.bottom_border = tk.Frame(self.outer_frame, bg=s["border"], height=1)
+        self.bottom_border.pack(side=tk.BOTTOM, fill=tk.X)
+
+        self.status_bar = tk.Frame(self.outer_frame, bg=s["bg_panel"], height=24)
+        self.status_bar.pack(side=tk.BOTTOM, fill=tk.X)
+        self.status_bar.pack_propagate(False)
+
+        self.resize_grip = tk.Label(self.status_bar, text="◢", bg=s["bg_panel"], fg=s["accent"], font=s["ui_font_bold"], cursor="size_nw_se")
+        self.resize_grip.pack(side=tk.RIGHT, padx=(0, 4))
+
+        self.status_icon_lbl = None
+        if self._status_icon:
+            self.status_icon_lbl = tk.Label(self.status_bar, image=self._status_icon, bg=s["bg_panel"])
+            self.status_icon_lbl.pack(side=tk.LEFT, padx=(8, 4))
+
+        self.status_left = tk.Label(self.status_bar, text="AmelieNotepad", bg=s["bg_panel"], fg=s["accent"], font=s["ui_font_bold"])
+        self.status_left.pack(side=tk.LEFT, padx=(2, 8))
+
+        self.status_mid = tk.Label(self.status_bar, text="F2: Mark | F3: Next Mark | F5: Start of Line | Esc: Clear", bg=s["bg_panel"], fg=s["muted_fg"], font=s["ui_font"])
+        self.status_mid.pack(side=tk.LEFT, padx=6)
+
+        self.status_right = tk.Label(self.status_bar, text="Ln 1, Col 1 | UTF-8", bg=s["bg_panel"], fg=s["text_fg"], font=s["ui_font"])
+        self.status_right.pack(side=tk.RIGHT, padx=10)
+
+        self.editor_container = tk.Frame(self.outer_frame, bg=s["bg_main"])
+        self.editor_container.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+
+        self.gutter = tk.Canvas(self.editor_container, width=56, bg=s["gutter_bg"], highlightthickness=0, bd=0)
+        self.gutter.pack(side=tk.LEFT, fill=tk.Y)
+
+        self.gutter_divider = tk.Frame(self.editor_container, bg=s["gutter_divider"], width=1)
+        self.gutter_divider.pack(side=tk.LEFT, fill=tk.Y)
+
+        self.v_scroll = SkinScrollbar(self.editor_container, orient=tk.VERTICAL)
+        self.v_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+
+        self.h_scroll = SkinScrollbar(self.editor_container, orient=tk.HORIZONTAL)
+        self.h_scroll.pack(side=tk.BOTTOM, fill=tk.X)
+
+        self.text = tk.Text(
+            self.editor_container, bg=s["bg_main"], fg=s["text_fg"], exportselection=False,
+            insertbackground=s["accent"], insertwidth=2, selectbackground=s["highlight_bg"],
+            selectforeground=s["highlight_fg"], font=self.editor_font,
+            spacing1=s["line_spacing"], spacing3=s["line_spacing"],
+            undo=True, maxundo=-1, wrap=tk.NONE, bd=0, padx=10, pady=8,
+            yscrollcommand=self._on_text_yscroll, xscrollcommand=self.h_scroll.set,
+        )
+        self.text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        if self._bear_btn_icon:
+            self.floating_bear = tk.Label(self.editor_container, image=self._bear_btn_icon, bg=s["bg_panel"], bd=1, relief=tk.SOLID, cursor="hand2")
+        else:
+            self.floating_bear = tk.Label(self.editor_container, text="🧸", bg=s["bg_panel"], fg=s["accent"], font=("Segoe UI Emoji", 14), bd=1, relief=tk.SOLID, cursor="hand2")
+        for seq in ("<ButtonPress-1>", "<ButtonRelease-1>", "<B1-Motion>", "<Double-Button-1>"):
+            self.floating_bear.bind(seq, self._focus_editor_only)
+
+        if self.bear_toggle_on:
+            self.floating_bear.place(relx=1.0, x=-34, y=10, anchor="ne")
+            self.floating_bear.lift()
+
+        self.v_scroll.command = self._on_scrollbar_y
+        self.h_scroll.command = self.text.xview
+
+        for widget in (self.title_bar, self.title_lbl):
+            widget.bind("<ButtonPress-1>", self._start_window_drag)
+            widget.bind("<B1-Motion>", self._on_window_drag)
+            widget.bind("<ButtonRelease-1>", self._stop_window_drag)
+        self.resize_grip.bind("<ButtonPress-1>", self._start_window_resize)
+        self.resize_grip.bind("<B1-Motion>", self._on_window_resize)
+        self.resize_grip.bind("<ButtonRelease-1>", self._stop_window_resize)
+
+    def _minimize_window(self):
+        self.root.overrideredirect(False)
+        self.root.iconify()
+        self.root.bind("", self._restore_borderless_on_map)
+
+    def _restore_borderless_on_map(self, _event=None):
+        self.root.unbind("")
+        self.root.after(10, lambda: (
+            self.root.overrideredirect(True),
+            self._apply_opacity(self.opacity, save=False),
+            self._apply_topmost(self.always_on_top, save=False),
+        ))
+
+    def _start_window_drag(self, event):
+        self._win_drag_origin = (event.x_root - self.root.winfo_x(), event.y_root - self.root.winfo_y())
+
+    def _on_window_drag(self, event):
+        if not self._win_drag_origin:
+            return
+        dx, dy = self._win_drag_origin
+        self.root.geometry(f"+{event.x_root - dx}+{event.y_root - dy}")
+
+    def _stop_window_drag(self, _event=None):
+        self._win_drag_origin = None
+        self.settings["window_geometry"] = self.root.geometry()
+        self._save_settings()
+
+    def _start_window_resize(self, event):
+        self._resize_origin = (event.x_root, event.y_root, self.root.winfo_width(), self.root.winfo_height())
+
+    def _on_window_resize(self, event):
+        if not self._resize_origin:
+            return
+        sx, sy, sw, sh = self._resize_origin
+        self.root.geometry(f"{max(640, sw + (event.x_root - sx))}x{max(400, sh + (event.y_root - sy))}")
+
+    def _stop_window_resize(self, _event=None):
+        self._resize_origin = None
+        self.settings["window_geometry"] = self.root.geometry()
+        self._save_settings()
+
+    def _apply_opacity(self, value, save=True):
+        self.opacity = max(0.25, min(1.0, float(value)))
+        try:
+            self.root.attributes("-alpha", self.opacity)
+        except Exception:
+            pass
+        if hasattr(self, "opacity_btn"):
+            self.opacity_btn.configure(text=f"See-Through: {int(round(self.opacity * 100))}%")
+        if save:
+            self._save_settings()
+
+    def cycle_opacity(self):
+        current_pct = int(round(self.opacity * 100))
+        steps_pct = [int(round(v * 100)) for v in OPACITY_STEPS]
+        next_idx = 0
+        for i, p in enumerate(steps_pct):
+            if p > current_pct:
+                next_idx = i
+                break
+        self._apply_opacity(OPACITY_STEPS[next_idx], save=True)
+
+    def _apply_skin(self, skin_key, save=True, use_skin_alpha=True):
+        if skin_key not in SKINS:
+            return
+        self.current_skin_key = skin_key
+        s = self.skin
+
+        self.editor_font = self._resolve_font(s["editor_font"])
+        self.gutter_font = self._resolve_font(s["gutter_font"])
+        self.ui_font = self._resolve_font(s["ui_font"])
+        self.ui_font_bold = self._resolve_font(s["ui_font_bold"])
+
+        pad = s["frame_thickness"]
+        self.root.configure(bg=s["border"])
+        self.outer_frame.configure(bg=s["border"])
+        self.outer_frame.pack_configure(padx=pad, pady=pad)
+
+        self.title_bar.configure(bg=s["bg_panel"])
+        self.title_lbl.configure(bg=s["bg_panel"], fg=s["accent"], font=self.ui_font_bold)
+        for btn in (self.min_win_btn, self.close_win_btn):
+            btn.configure(bg=s["bg_panel"], fg=s["title_fg"], activebackground=s["bg_input"], activeforeground=s["accent"], font=self.ui_font_bold)
+
+        self.top_bar.configure(bg=s["bg_panel"])
+        self.top_border.configure(bg=s["border"])
+        self.bottom_border.configure(bg=s["border"])
+        self.status_bar.configure(bg=s["bg_panel"])
+        self.resize_grip.configure(bg=s["bg_panel"], fg=s["accent"], font=self.ui_font_bold)
+        self.editor_container.configure(bg=s["bg_main"])
+        self.gutter.configure(bg=s["gutter_bg"])
+        self.gutter_divider.configure(bg=s["gutter_divider"])
+
+        btn_cfg = {
+            "bg": s["bg_panel"], "fg": s["text_fg"],
+            "activebackground": s["bg_input"], "activeforeground": s["accent"], "font": self.ui_font,
+        }
+        for b in self.top_buttons + [
+            self.bear_toggle_btn, self.skin_btn, self.opacity_btn,
+            self.search_prev_btn, self.search_next_btn, self.search_close_btn,
+            self.goto_jump_btn, self.goto_close_btn,
+        ]:
+            b.configure(**btn_cfg)
+
+        self.skin_btn.configure(text=f"Skin: {s['label']}")
+        self._refresh_pin_button_style()
+
+        self.top_hint.configure(bg=s["bg_panel"], fg=s["muted_fg"], font=self.ui_font)
+        self.floating_bear.configure(bg=s["bg_panel"])
+
+        self.search_bar.configure(bg=s["bg_panel"])
+        self.search_border.configure(bg=s["border"])
+        self.search_lbl.configure(bg=s["bg_panel"], fg=s["accent"], font=self.ui_font_bold)
+        self.search_entry.configure(bg=s["bg_input"], fg=s["text_fg"], insertbackground=s["accent"], selectbackground=s["highlight_bg"], selectforeground=s["highlight_fg"], font=self.ui_font)
+        self.search_count_lbl.configure(bg=s["bg_panel"], fg=s["muted_fg"], font=self.ui_font)
+        self.search_pills_frame.configure(bg=s["bg_panel"])
+
+        self.goto_bar.configure(bg=s["bg_panel"])
+        self.goto_border.configure(bg=s["border"])
+        self.goto_lbl.configure(bg=s["bg_panel"], fg=s["accent"], font=self.ui_font_bold)
+        self.goto_entry.configure(bg=s["bg_input"], fg=s["text_fg"], insertbackground=s["accent"], selectbackground=s["highlight_bg"], selectforeground=s["highlight_fg"], font=self.ui_font)
+
+        if self.status_icon_lbl:
+            self.status_icon_lbl.configure(bg=s["bg_panel"])
+        self.status_left.configure(bg=s["bg_panel"], fg=s["accent"], font=self.ui_font_bold)
+        self.status_mid.configure(bg=s["bg_panel"], fg=s["muted_fg"], font=self.ui_font)
+        self.status_right.configure(bg=s["bg_panel"], fg=s["text_fg"], font=self.ui_font)
+
+        self.text.configure(
+            bg=s["bg_main"], fg=s["text_fg"], font=self.editor_font,
+            spacing1=s["line_spacing"], spacing3=s["line_spacing"],
+            insertbackground=s["accent"], selectbackground=s["highlight_bg"], selectforeground=s["highlight_fg"],
+        )
+
+        for scrollbar in (self.v_scroll, self.h_scroll):
+            scrollbar.configure_palette(s["scroll_trough"], s["scroll_thumb"], s["scroll_active"], s["border"])
+
+        self.text.tag_configure("protected_hl", background=s["highlight_bg"], foreground=s["highlight_fg"])
+        self.text.tag_configure("marked_line", background=s["marker_row_bg"])
+        self.text.tag_configure("search_hit", background=s["search_hit_bg"], foreground=s["search_hit_fg"])
+        self.text.tag_configure("search_active", background=s["search_active_bg"], foreground=s["search_active_fg"])
+
+        target_alpha = s.get("alpha", 0.85) if use_skin_alpha else self.opacity
+        self._apply_opacity(target_alpha, save=False)
+
+        if self.search_bar.winfo_ismapped():
+            self.update_search_matches()
+        self.root.after_idle(self._redraw_gutter)
+        if save:
+            self._save_settings()
+
+    def _build_skin_menu(self):
+        menu = tk.Menu(self.root, tearoff=0)
+        for key in SKIN_ORDER:
+            menu.add_command(label=SKINS[key]["label"], command=lambda k=key: self._apply_skin(k, save=True, use_skin_alpha=True))
+        self.skin_menu = menu
+
+    def _show_skin_menu(self):
+        if getattr(self, "skin_menu", None) is None:
+            self._build_skin_menu()
+        x = self.skin_btn.winfo_rootx()
+        y = self.skin_btn.winfo_rooty() + self.skin_btn.winfo_height()
+        try:
+            self.skin_menu.tk_popup(x, y)
+        finally:
+            self.skin_menu.grab_release()
+
+    def _refresh_pin_button_style(self):
+        s = self.skin
+        if self.always_on_top:
+            self.pin_btn.configure(text="Pin: ON", bg=s["bg_input"], fg=s["accent"], activebackground=s["bg_input"], activeforeground=s["accent"])
+        else:
+            self.pin_btn.configure(text="Pin: OFF", bg=s["bg_panel"], fg=s["text_fg"], activebackground=s["bg_input"], activeforeground=s["accent"])
+
+    def _set_win32_topmost(self, state):
+        try:
+            import ctypes
+            hwnd = self._get_top_hwnd()
+            flag = -1 if state else -2
+            ctypes.windll.user32.SetWindowPos(hwnd, flag, 0, 0, 0, 0, 0x0002 | 0x0001 | 0x0010 | 0x0040)
+        except Exception:
+            pass
+
+    def _schedule_topmost_guard(self):
+        if self._topmost_guard_job is not None:
+            try:
+                self.root.after_cancel(self._topmost_guard_job)
+            except Exception:
+                pass
+        self._topmost_guard_job = self.root.after(250, self._topmost_guard_tick)
+
+    def _topmost_guard_tick(self):
+        self._topmost_guard_job = None
+        try:
+            if self.always_on_top and self.root.state() != "iconic":
+                import ctypes
+                hwnd = self._get_top_hwnd()
+                ex_style = ctypes.windll.user32.GetWindowLongW(hwnd, -20)
+                if not (ex_style & 0x00000008):
+                    self.root.attributes("-topmost", True)
+                    self._set_win32_topmost(True)
+        except Exception:
+            pass
+        self._schedule_topmost_guard()
+
+    def _apply_topmost(self, state, save=True):
+        self.always_on_top = bool(state)
+        try:
+            self.root.attributes("-topmost", self.always_on_top)
+        except Exception:
+            pass
+        self._set_win32_topmost(self.always_on_top)
+        self._refresh_pin_button_style()
+        if save:
+            self._save_settings()
+
+    def toggle_topmost(self):
+        self._apply_topmost(not self.always_on_top, save=True)
+
+    def _bind_events(self):
+        self.root.bind("<Control-s>", lambda e: (self.save_file(), "break")[1])
+        self.root.bind("<Control-o>", lambda e: (self.open_file_dialog(), "break")[1])
+        self.root.bind("<Control-r>", lambda e: (self.restore_opened_version(), "break")[1])
+        self.root.bind("<Control-f>", lambda e: (self.toggle_search(), "break")[1])
+        self.root.bind("<Control-g>", lambda e: (self.toggle_goto(), "break")[1])
+        self.root.bind("<Control-t>", lambda e: (self.toggle_topmost(), "break")[1])
+        self.root.bind("<Control-a>", self._select_all_protected)
+        self.root.bind("<Alt-a>", self._select_all_protected)
+        self.root.bind("<Control-c>", self._copy_protected_or_sel)
+        self.root.bind("<Escape>", self._on_escape)
+        self.root.bind("<F2>", lambda e: (self.toggle_current_line_marker(), "break")[1])
+        self.root.bind("<F3>", lambda e: (self.jump_next_marker(), "break")[1])
+        self.root.bind("<F5>", lambda e: (self.go_to_line_start(), "break")[1])
+        self.root.bind("<FocusOut>", self._on_focus_out)
+
+        for seq in ("<Control-e>", "<Control-q>", "<Double-Button-1>", "<Triple-Button-1>", "<B1-Motion>", "<B1-Leave>", "<B1-Enter>"):
+            self.text.unbind_class("Text", seq)
+
+        self.text.bind("<Control-q>", self._select_word_protected)
+        self.text.bind("<Control-Q>", self._select_word_protected)
+        self.text.bind("<Control-e>", self._select_function_protected)
+        self.text.bind("<Control-E>", self._select_function_protected)
+        self.text.bind("<Shift-End>", self._select_to_line_end_protected)
+        self.text.bind("<Shift-Home>", self._select_to_line_start_protected)
+        self.text.bind("<Control-v>", self._paste_replace_protected)
+        self.text.bind("<ButtonPress-1>", self._on_text_mouse_down)
+        self.text.bind("<Double-Button-1>", lambda e: "break")
+        self.text.bind("<Triple-Button-1>", lambda e: "break")
+        self.text.bind("<B1-Motion>", self._on_text_mouse_drag)
+        self.text.bind("<ButtonRelease-1>", self._on_text_mouse_up)
+        self.text.bind("<KeyPress>", self._on_text_key_press)
+        self.text.bind("<KeyRelease>", self._on_text_key_release)
+        self.text.bind("<Configure>", lambda e: self._redraw_gutter())
+        self.text.bind("<MouseWheel>", lambda e: self.root.after_idle(self._redraw_gutter))
+
+        self.gutter.bind("<Button-1>", self._on_gutter_click)
+
+        self.search_var.trace_add("write", lambda *_: self.update_search_matches())
+        self.root.bind("<Control-v>", self._on_root_paste)
+        self.root.bind("<Control-V>", self._on_root_paste)
+        self.search_entry.bind("<Control-v>", self._on_search_paste)
+        self.search_entry.bind("<Control-V>", self._on_search_paste)
+        self.search_entry.bind("<<Paste>>", self._on_search_paste)
+        self.search_entry.bind("<Return>", self._on_search_return)
+        self.search_entry.bind("<Shift-Return>", lambda e: (self.prev_match(), "break")[1])
+        self.goto_entry.bind("<Return>", lambda e: (self.execute_goto(), "break")[1])
+
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    def _on_focus_out(self, _event):
+        self.root.after(5, self._check_focus_lost)
+
+    def _check_focus_lost(self):
+        try:
+            if self.root.focus_displayof() is None:
+                self._focus_lost_at = time.monotonic()
+                self._refocus_pending = True
+                self.hide_search(restore_text_focus=False)
+                self.hide_goto(restore_text_focus=False)
+                if self.protected_range:
+                    self._reapply_protected_highlight()
+                if self.always_on_top:
+                    self.root.attributes("-topmost", True)
+                    self._set_win32_topmost(True)
+        except Exception:
+            pass
+
+    def _reapply_protected_highlight(self):
+        if self.protected_range:
+            s, e = self.protected_range
+            self.text.tag_remove("sel", "1.0", "end")
+            self.text.tag_add("protected_hl", s, e)
+            self.text.tag_raise("protected_hl")
+
+    def _on_escape(self, _event=None):
+        if self.search_bar.winfo_ismapped() or self.goto_bar.winfo_ismapped():
+            self.hide_search()
+            self.hide_goto()
+            return "break"
+        if self.protected_range:
+            self._clear_protected_highlight()
+            return "break"
+
+    def _clear_protected_highlight(self):
+        self.protected_range = None
+        self.text.tag_remove("protected_hl", "1.0", tk.END)
+        self.text.tag_remove("sel", "1.0", tk.END)
+        self._update_cursor_status()
+
+    def _apply_protected_range(self, start_idx, end_idx):
+        if self.text.compare(start_idx, "==", end_idx):
+            return
+        if self.text.compare(start_idx, ">", end_idx):
+            start_idx, end_idx = end_idx, start_idx
+        self.protected_range = (start_idx, end_idx)
+        self.text.tag_remove("protected_hl", "1.0", tk.END)
+        self.text.tag_add("protected_hl", start_idx, end_idx)
+        self.text.tag_raise("protected_hl")
+        self.text.tag_remove("sel", "1.0", tk.END)
+        self._update_cursor_status()
+
+    def _select_all_protected(self, event=None):
+        if event and event.widget in (self.search_entry, self.goto_entry):
+            return
+        self._clear_protected_highlight()
+        end_idx = self.text.index("end-1c")
+        if end_idx != "1.0":
+            self._apply_protected_range("1.0", end_idx)
+        return "break"
+
+    def _select_word_protected(self, event=None):
+        if event and event.widget in (self.search_entry, self.goto_entry):
+            return
+        line_num, col = map(int, self.text.index("insert").split("."))
+        line_text = self.text.get(f"{line_num}.0", f"{line_num}.end")
+        if not line_text:
+            return "break"
+        is_word = lambda ch: ch.isalnum() or ch == "_"
+        if col >= len(line_text) and col > 0 and is_word(line_text[col - 1]):
+            col -= 1
+        if col >= len(line_text) or not is_word(line_text[col]):
+            return "break"
+        start_col = col
+        while start_col > 0 and is_word(line_text[start_col - 1]):
+            start_col -= 1
+        end_col = col + 1
+        while end_col < len(line_text) and is_word(line_text[end_col]):
+            end_col += 1
+        self._apply_protected_range(f"{line_num}.{start_col}", f"{line_num}.{end_col}")
+        return "break"
+
+    def _select_function_protected(self, event=None):
+        if event and event.widget in (self.search_entry, self.goto_entry):
+            return
+        line_num, col = map(int, self.text.index("insert").split("."))
+        line_text = self.text.get(f"{line_num}.0", f"{line_num}.end")
+        if not line_text:
+            return "break"
+        open_idx = line_text.find("(", max(0, col - 1))
+        if open_idx == -1:
+            return self._select_word_protected(event)
+        close_idx = line_text.find(")", open_idx)
+        end_col = close_idx + 1 if close_idx != -1 else len(line_text)
+        start_col = open_idx
+        while start_col > 0 and (line_text[start_col - 1].isalnum() or line_text[start_col - 1] in ("_", ".")):
+            start_col -= 1
+        self._apply_protected_range(f"{line_num}.{start_col}", f"{line_num}.{end_col}")
+        return "break"
+
+    def _select_to_line_end_protected(self, _event=None):
+        ins = self.text.index("insert")
+        end_idx = f"{ins.split('.')[0]}.end"
+        if ins != end_idx:
+            self._apply_protected_range(ins, end_idx)
+        return "break"
+
+    def _select_to_line_start_protected(self, _event=None):
+        ins = self.text.index("insert")
+        start_idx = f"{ins.split('.')[0]}.0"
+        if ins != start_idx:
+            self._apply_protected_range(start_idx, ins)
+        return "break"
+
+    def _is_click_inside_protected_geometry(self, event):
+        if not self.protected_range:
+            return False
+        start, end = self.protected_range
+        clicked_idx = self.text.index(f"@{event.x},{event.y}")
+        return self.text.compare(start, "<=", clicked_idx) and self.text.compare(clicked_idx, "<", end)
+
+    def _stop_drag_scroll(self):
+        if self.drag_scroll_job is not None:
+            try:
+                self.root.after_cancel(self.drag_scroll_job)
+            except Exception:
+                pass
+            self.drag_scroll_job = None
+
+    def _update_drag_selection(self, x, y):
+        if not self.drag_anchor:
+            return
+        cur_idx = self.text.index(f"@{x},{y}")
+        self.text.mark_set("insert", cur_idx)
+        self.text.tag_remove("sel", "1.0", tk.END)
+        self.text.tag_remove("protected_hl", "1.0", tk.END)
+        if self.text.compare(self.drag_anchor, "<", cur_idx):
+            self.text.tag_add("sel", self.drag_anchor, cur_idx)
+        elif self.text.compare(cur_idx, "<", self.drag_anchor):
+            self.text.tag_add("sel", cur_idx, self.drag_anchor)
+
+    def _drag_scroll_tick(self):
+        self.drag_scroll_job = None
+        if not self.is_dragging or not self.drag_anchor:
+            return
+        w, h = self.text.winfo_width(), self.text.winfo_height()
+        x, y = self.drag_last_x, self.drag_last_y
+        scrolled = False
+        if x > w - 10:
+            self.text.xview_scroll(4, "units")
+            scrolled = True
+        elif x < 10:
+            self.text.xview_scroll(-4, "units")
+            scrolled = True
+        if y > h - 10:
+            self.text.yview_scroll(2, "units")
+            scrolled = True
+        elif y < 10:
+            self.text.yview_scroll(-2, "units")
+            scrolled = True
+        if scrolled:
+            self._update_drag_selection(max(0, min(w - 1, x)), max(0, min(h - 1, y)))
+            self._redraw_gutter()
+        self.drag_scroll_job = self.root.after(16, self._drag_scroll_tick)
+
+    def _on_text_mouse_down(self, event):
+        was_unfocused = self._refocus_pending or (self.root.focus_displayof() is None)
+        self.hide_search(restore_text_focus=False)
+        self.hide_goto(restore_text_focus=False)
+        self._refocus_pending = False
+        self._focus_lost_at = 0.0
+        self.text.focus_set()
+        if self.protected_range and (was_unfocused or self._is_click_inside_protected_geometry(event)):
+            _start, end = self.protected_range
+            self._reapply_protected_highlight()
+            self.text.mark_set("insert", end)
+            return "break"
+        clicked_idx = self.text.index(f"@{event.x},{event.y}")
+        for match_start, match_end in self.search_matches:
+            if self.text.compare(match_start, "<=", clicked_idx) and self.text.compare(clicked_idx, "<", match_end):
+                self._apply_protected_range(match_start, match_end)
+                return "break"
+        self._clear_protected_highlight()
+        self.is_dragging = True
+        self.drag_anchor = clicked_idx
+        self.drag_last_x, self.drag_last_y = event.x, event.y
+        self.text.mark_set("insert", self.drag_anchor)
+        self._update_cursor_status()
+        return "break"
+
+    def _on_text_mouse_drag(self, event):
+        if not self.is_dragging or not self.drag_anchor:
+            return "break"
+        self.drag_last_x, self.drag_last_y = event.x, event.y
+        w, h = self.text.winfo_width(), self.text.winfo_height()
+        self._update_drag_selection(max(0, min(w - 1, event.x)), max(0, min(h - 1, event.y)))
+        if event.x > w - 10 or event.x < 10 or event.y > h - 10 or event.y < 10:
+            if self.drag_scroll_job is None:
+                self.drag_scroll_job = self.root.after(16, self._drag_scroll_tick)
+        else:
+            self._stop_drag_scroll()
+        return "break"
+
+    def _on_text_mouse_up(self, _event):
+        self._stop_drag_scroll()
+        if not self.is_dragging:
+            return "break"
+        self.is_dragging = False
+        self.drag_anchor = None
+        try:
+            sel_start, sel_end = self.text.index("sel.first"), self.text.index("sel.last")
+            if sel_start != sel_end:
+                self._apply_protected_range(sel_start, sel_end)
+        except tk.TclError:
+            pass
+        self._update_cursor_status()
+        return "break"
+
+    def _set_win32_clipboard(self, text):
+        try:
+            import ctypes
+            from ctypes import wintypes
+            user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+            win_text = text.replace("\r\n", "\n").replace("\n", "\r\n")
+            raw = win_text.encode("utf-16-le") + b"\x00\x00"
+            h_mem = kernel32.GlobalAlloc(0x0002, len(raw))
+            if not h_mem:
+                return False
+            ptr = kernel32.GlobalLock(h_mem)
+            if not ptr:
+                return False
+            ctypes.memmove(ptr, raw, len(raw))
+            kernel32.GlobalUnlock(h_mem)
+            if not user32.OpenClipboard(self._get_top_hwnd()):
+                return False
+            try:
+                user32.EmptyClipboard()
+                user32.SetClipboardData(13, h_mem)
+            finally:
+                user32.CloseClipboard()
+            return True
+        except Exception:
+            return False
+
+    def _copy_protected_or_sel(self, event=None):
+        if event and event.widget in (self.search_entry, self.goto_entry):
+            return
+        txt = ""
+        if self.protected_range:
+            txt = self.text.get(*self.protected_range)
+        elif self.text.tag_ranges("sel"):
+            txt = self.text.get(tk.SEL_FIRST, tk.SEL_LAST)
+        if txt:
+            self._last_clipboard = txt
+            if not self._set_win32_clipboard(txt):
+                self.root.clipboard_clear()
+                self.root.clipboard_append(txt)
+                self.root.update()
+        return "break"
+
+    def _paste_replace_protected(self, _event=None):
+        if self.protected_range:
+            start, end = self.protected_range
+            clip = self._get_clipboard_text_safe()
+            if not clip:
+                return "break"
+            self.text.delete(start, end)
+            self.text.insert(start, clip)
+            self._clear_protected_highlight()
+            self._on_content_changed()
+            return "break"
+
+    def _on_text_key_press(self, event):
+        if event.state & 0x4 or event.state & 0x20000:
+            return
+        if self.protected_range:
+            if event.keysym in ("Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R", "Caps_Lock", "Escape"):
+                return
+            if event.keysym in ("Up", "Down", "Left", "Right", "Home", "End", "Prior", "Next"):
+                self._clear_protected_highlight()
+                return
+            start, end = self.protected_range
+            self.text.delete(start, end)
+            self._clear_protected_highlight()
+            if event.keysym in ("BackSpace", "Delete"):
+                self._on_content_changed()
+                return "break"
+            if event.keysym == "Return":
+                self.text.insert(start, "\n")
+                self._on_content_changed()
+                return "break"
+            if event.keysym == "Tab":
+                self.text.insert(start, "    ")
+                self._on_content_changed()
+                return "break"
+            if event.char and event.char.isprintable():
+                self.text.insert(start, event.char)
+                self._on_content_changed()
+                return "break"
+
+    def _on_text_key_release(self, _event=None):
+        self._on_content_changed()
+        self._update_cursor_status()
+
+    def _update_cursor_status(self):
+        try:
+            ln, col = self.text.index("insert").split(".")
+            sel_info = f" | Selected: {len(self.text.get(*self.protected_range))} chars" if self.protected_range else ""
+            self.status_right.config(text=f"Ln {ln}, Col {int(col)+1}{sel_info} | UTF-8")
+        except Exception:
+            pass
+
+    def _on_text_yscroll(self, first, last):
+        self.v_scroll.set(first, last)
+        self._redraw_gutter()
+
+    def _on_scrollbar_y(self, *args):
+        self.text.yview(*args)
+        self._redraw_gutter()
+
+    def _redraw_gutter(self):
+        s = self.skin
+        self.gutter.delete("all")
+        total_lines = int(self.text.index("end-1c").split(".")[0])
+        current_lines = self.text.get("1.0", "end-1c").split("\n")
+        first_visible = int(self.text.index("@0,0").split(".")[0])
+        last_visible = int(self.text.index(f"@0,{self.text.winfo_height()}").split(".")[0])
+        for line_num in range(first_visible, min(last_visible + 1, total_lines + 1)):
+            dline = self.text.dlineinfo(f"{line_num}.0")
+            if dline is None:
+                continue
+            y, h = dline[1], dline[3]
+            idx = line_num - 1
+            if idx >= len(self.saved_lines) or current_lines[idx] != self.saved_lines[idx]:
+                self.gutter.create_rectangle(0, y + 1, 3, y + h - 1, fill=s["accent"], outline="")
+            is_marked = line_num in self.marked_lines
+            if is_marked:
+                self.gutter.create_oval(7, y + h // 2 - 3, 13, y + h // 2 + 3, fill=s["accent"], outline="")
+            self.gutter.create_text(48, y + h // 2, text=str(line_num), anchor="e", fill=s["accent"] if is_marked else s["muted_fg"], font=self.gutter_font)
+        self._refresh_marker_tags()
+
+    def _toggle_bear_in_editor(self):
+        self.bear_toggle_on = not self.bear_toggle_on
+        if self.bear_toggle_on:
+            self.bear_toggle_btn.configure(text="Bear: ON")
+            self.floating_bear.place(relx=1.0, x=-34, y=10, anchor="ne")
+            self.floating_bear.lift()
+        else:
+            self.bear_toggle_btn.configure(text="Bear: OFF")
+            self.floating_bear.place_forget()
+        self._save_settings()
+
+    def _focus_editor_only(self, _event=None):
+        self._focus_lost_at = 0.0
+        self._refocus_pending = False
+        self.hide_search(restore_text_focus=False)
+        self.hide_goto(restore_text_focus=False)
+        self.text.focus_set()
+        if self.protected_range:
+            self._reapply_protected_highlight()
+        return "break"
+
+    def _on_gutter_click(self, event):
+        clicked_line = int(self.text.index(f"@0,{event.y}").split(".")[0])
+        self.marked_lines.symmetric_difference_update({clicked_line})
+        self._redraw_gutter()
+
+    def toggle_current_line_marker(self):
+        cur_line = int(self.text.index("insert").split(".")[0])
+        self.marked_lines.symmetric_difference_update({cur_line})
+        self._redraw_gutter()
+
+    def go_to_line_start(self):
+        idx = self.protected_range[0] if self.protected_range else self.text.index("insert")
+        line = idx.split(".")[0]
+        self._clear_protected_highlight()
+        target = f"{line}.0"
+        self.text.mark_set("insert", target)
+        self.text.see(target)
+        self._redraw_gutter()
+        self._update_cursor_status()
+
+    def jump_next_marker(self):
+        if not self.marked_lines:
+            return
+        cur_line = int(self.text.index("insert").split(".")[0])
+        sorted_marks = sorted(self.marked_lines)
+        next_marks = [m for m in sorted_marks if m > cur_line]
+        self.jump_to_line(next_marks[0] if next_marks else sorted_marks[0])
+
+    def _refresh_marker_tags(self):
+        self.text.tag_remove("marked_line", "1.0", tk.END)
+        total_lines = int(self.text.index("end-1c").split(".")[0])
+        valid = {ln for ln in self.marked_lines if 1 <= ln <= total_lines}
+        for ln in valid:
+            self.text.tag_add("marked_line", f"{ln}.0", f"{ln}.end+1c")
+        self.marked_lines = valid
+        self.text.tag_lower("marked_line")
+
+    def _on_root_paste(self, event=None):
+        if self.search_bar.winfo_ismapped() and event and event.widget is not self.text:
+            self.search_entry.focus_force()
+            return self._on_search_paste(event)
+
+    def _get_clipboard_text_safe(self):
+        for _ in range(5):
+            try:
+                clip = self.root.clipboard_get()
+                if clip:
+                    self._last_clipboard = clip
+                    return clip
+            except tk.TclError:
+                time.sleep(0.015)
+        return self._last_clipboard
+
+    def _on_search_paste(self, _event=None):
+        clip = self._get_clipboard_text_safe()
+        if not clip:
+            return "break"
+        clip = clip.replace("\r\n", "\n")
+        current = self.search_var.get()
+        if self.search_entry.selection_present():
+            s_first, s_last = self.search_entry.index(tk.SEL_FIRST), self.search_entry.index(tk.SEL_LAST)
+            new_query = current[:s_first] + clip + current[s_last:]
+            ins = s_first
+        else:
+            ins = self.search_entry.index(tk.INSERT)
+            new_query = current[:ins] + clip + current[ins:]
+        self.search_var.set(new_query)
+        self.search_entry.icursor(ins + len(clip))
+        self.root.after_idle(self._finish_unique_search_paste)
+        return "break"
+
+    def _finish_unique_search_paste(self):
+        if self.search_bar.winfo_ismapped() and len(self.search_matches) == 1:
+            self._activate_unique_search_result()
+
+    def _on_search_return(self, _event=None):
+        if len(self.search_matches) == 1:
+            self._activate_unique_search_result()
+        else:
+            self.next_match()
+        return "break"
+
+    def _activate_unique_search_result(self):
+        if len(self.search_matches) != 1:
+            return
+        start, end = self.search_matches[0]
+        self._clear_protected_highlight()
+        self.hide_search(restore_text_focus=False)
+        self.search_matches = []
+        self.current_match_idx = -1
+        self.text.focus_set()
+        self._apply_protected_range(start, end)
+        self.text.mark_set("insert", end)
+        self.text.see(start)
+        self._update_cursor_status()
+        self._redraw_gutter()
+
+    def toggle_search(self):
+        if self.search_bar.winfo_ismapped():
+            self.hide_search()
+        else:
+            self.hide_goto(restore_text_focus=False)
+            self.search_bar.pack(side=tk.TOP, fill=tk.X, after=self.top_bar)
+            self.search_border.pack(side=tk.TOP, fill=tk.X, after=self.search_bar)
+            self.search_entry.focus_force()
+            self.search_entry.select_range(0, tk.END)
+            self.update_search_matches()
+
+    def hide_search(self, restore_text_focus=True):
+        if self.search_bar.winfo_ismapped():
+            self.search_bar.pack_forget()
+            self.search_border.pack_forget()
+            self.text.tag_remove("search_hit", "1.0", tk.END)
+            self.text.tag_remove("search_active", "1.0", tk.END)
+            if restore_text_focus:
+                self.text.focus_set()
+
+    def update_search_matches(self):
+        s = self.skin
+        if self.protected_range:
+            self._clear_protected_highlight()
+        self.text.tag_remove("search_hit", "1.0", tk.END)
+        self.text.tag_remove("search_active", "1.0", tk.END)
+        for widget in self.search_pills_frame.winfo_children():
+            widget.destroy()
+        self.search_matches = []
+        self.current_match_idx = -1
+        query = self.search_var.get()
+        if not query:
+            self.search_count_lbl.config(text="0 matches")
+            return
+        start_pos = "1.0"
+        seen_rows = []
+        while True:
+            pos = self.text.search(query, start_pos, stopindex=tk.END, nocase=True)
+            if not pos:
+                break
+            end_pos = f"{pos}+{len(query)}c"
+            self.text.tag_add("search_hit", pos, end_pos)
+            self.search_matches.append((pos, end_pos))
+            row_num = int(pos.split(".")[0])
+            if row_num not in seen_rows:
+                seen_rows.append(row_num)
+            start_pos = end_pos
+        count = len(self.search_matches)
+        self.search_count_lbl.config(text=f"{count} match" if count == 1 else f"{count} matches")
+        for r in seen_rows[:14]:
+            pill = tk.Button(
+                self.search_pills_frame, text=f"L{r}", bg=s["bg_input"], fg=s["accent"],
+                activebackground=s["accent"], activeforeground=s["pill_active_fg"],
+                bd=0, padx=5, pady=1, font=("Segoe UI", 8, "bold"), cursor="hand2",
+                command=lambda line=r: self.jump_to_line(line),
+            )
+            pill.pack(side=tk.LEFT, padx=2)
+        if self.search_matches:
+            self.current_match_idx = 0
+            self._highlight_active_match()
+
+    def _highlight_active_match(self):
+        self.text.tag_remove("search_active", "1.0", tk.END)
+        if 0 <= self.current_match_idx < len(self.search_matches):
+            pos, end_pos = self.search_matches[self.current_match_idx]
+            self.text.tag_add("search_active", pos, end_pos)
+            self.text.tag_raise("search_active")
+            self.text.see(pos)
+            self._redraw_gutter()
+
+    def next_match(self):
+        if self.search_matches:
+            self.current_match_idx = (self.current_match_idx + 1) % len(self.search_matches)
+            self._highlight_active_match()
+
+    def prev_match(self):
+        if self.search_matches:
+            self.current_match_idx = (self.current_match_idx - 1) % len(self.search_matches)
+            self._highlight_active_match()
+
+    def toggle_goto(self):
+        if self.goto_bar.winfo_ismapped():
+            self.hide_goto()
+        else:
+            self.hide_search(restore_text_focus=False)
+            self.goto_bar.pack(side=tk.TOP, fill=tk.X, after=self.top_bar)
+            self.goto_border.pack(side=tk.TOP, fill=tk.X, after=self.goto_bar)
+            self.goto_entry.focus_set()
+            self.goto_entry.select_range(0, tk.END)
+
+    def hide_goto(self, restore_text_focus=True):
+        if self.goto_bar.winfo_ismapped():
+            self.goto_bar.pack_forget()
+            self.goto_border.pack_forget()
+            if restore_text_focus:
+                self.text.focus_set()
+
+    def execute_goto(self):
+        raw = self.goto_var.get().strip()
+        if raw.isdigit():
+            self.jump_to_line(int(raw))
+            self.hide_goto()
+
+    def jump_to_line(self, line_num):
+        total_lines = int(self.text.index("end-1c").split(".")[0])
+        target = max(1, min(line_num, total_lines))
+        idx = f"{target}.0"
+        self.text.mark_set("insert", idx)
+        self.text.see(idx)
+        self._redraw_gutter()
+        self._update_cursor_status()
+
+    def _set_saved_snapshot(self):
+        self.saved_lines = self.text.get("1.0", "end-1c").split("\n")
+
+    def _has_unsaved_changes(self):
+        return self.text.get("1.0", "end-1c").split("\n") != self.saved_lines
+
+    def _on_content_changed(self):
+        self._update_title()
+        self._redraw_gutter()
+
+    def _update_title(self):
+        name = os.path.basename(self.current_file) if self.current_file else "Untitled"
+        dirty = "*" if self._has_unsaved_changes() else ""
+        self.root.title(f"{dirty}{name} - AmelieNotepad")
+        self.title_lbl.config(text=f"AMELIE // {dirty}{name.upper()}")
+        self.status_left.config(text=f"AmelieNotepad  •  {dirty}{name}")
+
+    def _create_backup(self, tag="auto"):
+        if not self.current_file or not os.path.isfile(self.current_file):
+            return
+        try:
+            base = os.path.basename(self.current_file)
+            stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+            bak_path = os.path.join(self.backup_dir, f"{base}.{stamp}_{tag}.bak")
+            with open(self.current_file, "r", encoding="utf-8", errors="replace") as src:
+                data = src.read()
+            with open(bak_path, "w", encoding="utf-8") as dst:
+                dst.write(data)
+            for old_bak in sorted(glob.glob(os.path.join(self.backup_dir, "*.bak")), key=os.path.getmtime)[:-40]:
+                try:
+                    os.remove(old_bak)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    def open_file_dialog(self):
+        path = filedialog.askopenfilename(title="Open File", filetypes=[("All Files", "*.*"), ("Lua & Text Files", "*.lua *.toc *.txt *.xml")])
+        if path:
+            self.load_file(path)
+
+    def save_as_file(self):
+        initial_name = os.path.basename(self.current_file) if self.current_file else ""
+        initial_dir = os.path.dirname(self.current_file) if self.current_file else self.app_dir
+        path = filedialog.asksaveasfilename(title="Save As", initialdir=initial_dir, initialfile=initial_name, filetypes=[("All Files", "*.*"), ("Lua Files", "*.lua"), ("Text Files", "*.txt")])
+        if not path:
+            return
+        self.current_file = os.path.abspath(path)
+        self.save_file(silent=False)
+
+    def load_file(self, filepath, skip_switch_save=False):
+        if not skip_switch_save and self.current_file and self._has_unsaved_changes():
+            self._create_backup("preswitch")
+            self.save_file(silent=True)
+        try:
+            with open(filepath, "r", encoding="utf-8", errors="replace") as f:
+                content = f.read()
+        except Exception as exc:
+            messagebox.showerror("Open Error", f"Could not open file:\n{exc}")
+            return
+        self.current_file = os.path.abspath(filepath)
+        self._create_backup("onopen")
+        self.marked_lines.clear()
+        self._clear_protected_highlight()
+        self.hide_search()
+        self.hide_goto()
+        self.text.delete("1.0", tk.END)
+        self.text.insert("1.0", content)
+        self.opened_text = self.text.get("1.0", "end-1c")
+        self.text.edit_reset()
+        self._set_saved_snapshot()
+        self._update_title()
+        self.text.mark_set("insert", "1.0")
+        self.text.see("1.0")
+        self._redraw_gutter()
+        self._update_cursor_status()
+
+    def restore_opened_version(self):
+        if self.opened_text is None:
+            messagebox.showinfo("Restore", "Nothing to restore yet. Open a file first.", parent=self.root)
+            return
+        if self.text.get("1.0", "end-1c") == self.opened_text:
+            return
+        if not messagebox.askyesno("Restore opened version", "Replace everything with the version from when you opened this file?\n\nYour edits since then will be replaced (Ctrl+Z brings them back).", parent=self.root):
+            return
+        self._clear_protected_highlight()
+        self.text.edit_separator()
+        self.text.delete("1.0", tk.END)
+        self.text.insert("1.0", self.opened_text)
+        self.text.edit_separator()
+        self.marked_lines.clear()
+        self.text.mark_set("insert", "1.0")
+        self.text.see("1.0")
+        self._on_content_changed()
+        self._update_cursor_status()
+        self.text.focus_set()
+
+    def save_file(self, silent=False):
+        if not self.current_file:
+            path = filedialog.asksaveasfilename(title="Save File", defaultextension=".lua", filetypes=[("Lua Files", "*.lua"), ("Text Files", "*.txt"), ("All Files", "*.*")])
+            if not path:
+                return
+            self.current_file = os.path.abspath(path)
+        self._create_backup("presave")
+        try:
+            content = self.text.get("1.0", "end-1c")
+            with open(self.current_file, "w", encoding="utf-8") as f:
+                f.write(content)
+            self._set_saved_snapshot()
+            self._update_title()
+            self._redraw_gutter()
+            if not silent:
+                s = self.skin
+                self.top_hint.config(text="Saved & backed up ✓", fg=s["status_ok_fg"])
+                self.root.after(2200, lambda: self.top_hint.config(text="Ready | Ctrl+Q: Word | Ctrl+E: Function | Ctrl+T: Pin", fg=self.skin["muted_fg"]))
+        except Exception as exc:
+            if not silent:
+                messagebox.showerror("Save Error", f"Could not save file:\n{exc}")
+
+    def _on_close(self):
+        try:
+            self.root.update_idletasks()
+            geometry = self.root.geometry()
+            if geometry and "x" in geometry:
+                self.settings["window_geometry"] = geometry
+            self._save_settings()
+        except Exception:
+            pass
+        self._stop_drag_scroll()
+        if self._topmost_guard_job is not None:
+            try:
+                self.root.after_cancel(self._topmost_guard_job)
+            except Exception:
+                pass
+        if self.current_file and self._has_unsaved_changes():
+            self._create_backup("presave")
+            self.save_file(silent=True)
+        self.root.destroy()
+
+    def _start_ipc_server(self):
+        def server_loop():
+            try:
+                srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                srv.bind(("127.0.0.1", APP_PORT))
+                srv.listen(5)
+                while True:
+                    conn, _ = srv.accept()
+                    data = conn.recv(4096).decode("utf-8", errors="ignore").strip()
+                    conn.close()
+                    if data:
+                        self.root.after(0, lambda p=data: self._handle_ipc_message(p))
+            except Exception:
+                pass
+
+        threading.Thread(target=server_loop, daemon=True).start()
+
+    def _bring_to_front(self):
+        try:
+            if self.root.state() == "iconic":
+                self.root.deiconify()
+        except Exception:
+            pass
+        self.root.lift()
+        self.root.focus_force()
+        if self.always_on_top:
+            self._set_win32_topmost(True)
+
+    def _handle_ipc_message(self, payload):
+        self._bring_to_front()
+        if payload != "__FOCUS__" and os.path.isfile(payload):
+            self.load_file(payload)
+
+
+def main():
+    try:
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Amelie.AmelieNotepad.17")
+    except Exception:
+        pass
+    target_file = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 and os.path.isfile(sys.argv[1]) else None
+    if forward_to_existing_instance(target_file):
+        return
+    root = tk.Tk()
+    AmelieNotepad(root, initial_file=target_file)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()
