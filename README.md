@@ -18,7 +18,6 @@ dismisses the bars so your editor view is never obstructed when you return.
 * **Single-Instance Window & File-Switch Protection:** Opening another file from Windows Explorer forwards it into your existing window instead of spawning duplicate windows. If the window is minimized or in the background, it is restored and brought to the front with focus. If your current file has unsaved edits, it automatically saves and creates a backup before switching.
 * **Auto-Save & Rolling Backup History:** Automatically saves edits on file switch and exit, storing timestamped snapshots (`_onopen`, `_presave`, `_preswitch`) in a local `Backups/` folder.
 * **Bear:** Toggleable bear that does nothing but lets you simulate having clicked the highlights.
-* **One Note:** Loads only 1 opened file at a time.
 
 ## Keyboard Shortcuts
 
