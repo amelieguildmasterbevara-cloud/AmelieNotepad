@@ -15,8 +15,7 @@ dismisses the bars so your editor view is never obstructed when you return.
 * **Instant Gutter Row Markers & Change Tracking:**
   * Click any line number in the gutter (or press `F2`) to toggle a glowing row marker on that line, and press `F3` to jump to the next marked line. After the last mark it wraps back to the first.
 * **Restore to Opened Version (`Ctrl + R`):** Put the file back exactly as it was when you opened it, with a confirmation first. `Ctrl + Z` brings your edits back if you restore by mistake.
-* **Single-Instance Window & File-Switch Protection:** Opening another file from Windows Explorer forwards it into your existing window instead of spawning duplicate windows. If the window is minimized or in the background, it is restored and brought to the front with focus. If your current file has unsaved edits, it automatically saves and creates a backup before switching.
-* **Auto-Save & Rolling Backup History:** Automatically saves edits on file switch and exit, storing timestamped snapshots (`_onopen`, `_presave`, `_preswitch`) in a local `Backups/` folder.
+* **Single-Instance Window, Auto-Save & File-Switch Protection:** Opening another file from Windows Explorer forwards it into your existing window instead of spawning duplicate windows. If the window is minimized or in the background, it is restored and brought to the front with focus. If your current file has unsaved edits, it automatically saves and creates a backup before switching. Saves on exit.
 * **Bear:** Toggleable bear that does nothing but lets you simulate having clicked the highlights.
 
 ## Keyboard Shortcuts
