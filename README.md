@@ -6,7 +6,7 @@ An ultra-lightweight (~30 MB RAM) custom code and text editor CTRL-C and CTRL-V 
 
 ## Key Features
 
-* **Quick Find & Edit:** Press (`Ctrl+V`) in the search box to paste copied text. If exactly one match is found, the search bar closes and you can instantly edit that text in your document.
+* **Quick Find & Edit:** Press (`Ctrl+V`) in the search box to paste copied text. If exactly one match is found, the search bar closes and you can instantly edit that text in your document, If you tab out you still have the highlight when you come back in.
 * **Strict, Misclick-Proof Highlighting:** Mouse double-clicks and triple-clicks never accidentally select words or rows. Selections only happen when you explicitly trigger them (`Ctrl + Q` for 1 word, `Ctrl + A` / `Alt + A` for the whole file, or an intentional click-and-drag) and are immediately locked, so clicking inside a highlight never clears it or moves your cursor until you click outside or press `Esc`.
 * **Alt-Tab Focus Protection:** Opening the Search (`Ctrl + F`) or Go-To Line (`Ctrl + G`) bar lets you jump through code quickly, and losing window focus (such as Alt-Tabbing back into a game) automatically
 dismisses the bars so your editor view is never obstructed when you return.
