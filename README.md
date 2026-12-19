@@ -2,7 +2,7 @@
 
 # AmelieNotepad
 
-An ultra-lightweight (~14 MB RAM) custom code and text editor built with Python and Tkinter, tailored for fast World of Warcraft addon editing (`.lua`, `.toc`, `.txt`). **Nothing highlights unless you explicitly tell it to**, misclicks can't move your cursor or clear a selection, Best search available - Can search One word, Functions & even Blocks. And go-to bars - dismisses themselves when you leave the window, and rolling backups keep your work safe.
+An ultra-lightweight (~30 MB RAM) custom code and text editor CTRL-C and CTRL-V friendly all in purpose braindead slave to AI text editor.
 
 ## Key Features
 
@@ -19,7 +19,6 @@ dismisses the bars so your editor view is never obstructed when you return.
 * **Single-Instance Window & File-Switch Protection:** Opening another file from Windows Explorer forwards it into your existing window instead of spawning duplicate windows. If the window is minimized or in the background, it is restored and brought to the front with focus. If your current file has unsaved edits, it automatically saves and creates a backup before switching.
 * **Auto-Save & Rolling Backup History:** Automatically saves edits on file switch and exit, storing timestamped snapshots (`_onopen`, `_presave`, `_preswitch`) in a local `Backups/` folder.
 * **Pin & Skins:** A Pin button (`Ctrl + T`) keeps the window always on top, and hundreds of skins are vailable. Choices and positions are remembered on startup.
-* **Standalone & Portable:** Compiles cleanly into a single-file Windows `.exe` (~14 MB RAM) with zero runtime dependencies.
 * **Bear:** Toggleable bear that does nothing but lets you simulate having clicked the highlights.
 * **One Note:** Saves on exit or opening a new file and loads only 1 opened file at a time.
 
