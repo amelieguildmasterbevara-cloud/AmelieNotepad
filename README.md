@@ -14,13 +14,11 @@ dismisses the bars so your editor view is never obstructed when you return.
 * **Search with Clickable Row Pills:** Highlights all matches across the file and displays clickable line pills (`L42`, `L188`, etc.) directly inside the search bar for one-click jumping.
 * **Instant Gutter Row Markers & Change Tracking:**
   * Click any line number in the gutter (or press `F2`) to toggle a glowing row marker on that line, and press `F3` to jump to the next marked line. After the last mark it wraps back to the first.
-  * A live cyan strip marks lines modified since your last save and clears automatically on `Ctrl + S`.
 * **Restore to Opened Version (`Ctrl + R`):** Put the file back exactly as it was when you opened it, with a confirmation first. `Ctrl + Z` brings your edits back if you restore by mistake.
 * **Single-Instance Window & File-Switch Protection:** Opening another file from Windows Explorer forwards it into your existing window instead of spawning duplicate windows. If the window is minimized or in the background, it is restored and brought to the front with focus. If your current file has unsaved edits, it automatically saves and creates a backup before switching.
 * **Auto-Save & Rolling Backup History:** Automatically saves edits on file switch and exit, storing timestamped snapshots (`_onopen`, `_presave`, `_preswitch`) in a local `Backups/` folder.
-* **Pin & Skins:** A Pin button (`Ctrl + T`) keeps the window always on top, and hundreds of skins are vailable. Choices and positions are remembered on startup.
 * **Bear:** Toggleable bear that does nothing but lets you simulate having clicked the highlights.
-* **One Note:** Saves on exit or opening a new file and loads only 1 opened file at a time.
+* **One Note:** Loads only 1 opened file at a time.
 
 ## Keyboard Shortcuts
 
@@ -45,5 +43,5 @@ dismisses the bars so your editor view is never obstructed when you return.
 
 ```bash
 pip install pyinstaller
-python -m PyInstaller --noconsole --clean --onefile --icon="AmelieNotepad.ico" --add-data "AmelieNotepad.ico;." --add-data "AmelieNotepad.png;." --name "AmelieNotepad" AmelieNotepad-v20.py
+python -m PyInstaller --noconsole --clean --onefile --icon="AmelieNotepad.ico" --add-data "AmelieNotepad.ico;." --add-data "AmelieNotepad.png;." --name "AmelieNotepad" AmelieNotepad.py
 ```
