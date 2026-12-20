@@ -357,6 +357,8 @@ class AmelieNotepad:
         self._focus_lost_at = 0.0
         self._refocus_pending = False
         self.opened_text = None
+        self._saved_search_query = ""
+        self._saved_search_idx = -1
         candidates = [
             os.path.join(self.res_dir, "Background.png"),
             os.path.join(self.app_dir, "Background.png"),
@@ -781,13 +783,128 @@ class AmelieNotepad:
             self.bg_canvas.tag_raise(self._text_win_id)
 
     def _minimize_window(self):
+        if self.search_matches:
+            idx = self.current_match_idx if 0 <= self.current_match_idx < len(self.search_matches) else 0
+            self._last_search_match = self.search_matches[idx]
+        elif self.protected_range and not self._last_search_match:
+            self._last_search_match = self.protected_range
+        query = self.search_var.get().strip()
+        if query:
+            self._saved_search_query = query
+            if self.current_match_idx >= 0:
+                self._saved_search_idx = self.current_match_idx
+        self.hide_search(restore_text_focus=False, clear_tags=False)
+        self.hide_goto(restore_text_focus=False)
+        self._restored_from_taskbar = True
         self.root.iconify()
 
     def _on_window_map(self, _event=None):
-        self.root.after(20, lambda: (
-            self._sync_bg_canvas(),
-            self._redraw_gutter(),
-        ))
+        def _on_map_settled():
+            self._sync_bg_canvas()
+            self._redraw_gutter()
+            self._activate_from_taskbar()
+
+        self.root.after(20, _on_map_settled)
+
+    def _force_win32_text_focus(self):
+        if sys.platform == "win32":
+            try:
+                import ctypes
+                user32 = ctypes.windll.user32
+                kernel32 = ctypes.windll.kernel32
+                hwnd = self._get_top_hwnd()
+                fg = user32.GetForegroundWindow()
+                fg_tid = user32.GetWindowThreadProcessId(fg, None) if fg else 0
+                cur_tid = kernel32.GetCurrentThreadId()
+                if fg_tid and fg_tid != cur_tid:
+                    user32.AttachThreadInput(fg_tid, cur_tid, True)
+                try:
+                    user32.SetForegroundWindow(hwnd)
+                    user32.SetFocus(self.text.winfo_id())
+                finally:
+                    if fg_tid and fg_tid != cur_tid:
+                        user32.AttachThreadInput(fg_tid, cur_tid, False)
+            except Exception:
+                pass
+        try:
+            self.text.configure(insertontime=600, insertofftime=300)
+            self.text.focus_force()
+        except Exception:
+            pass
+
+    def _arm_editor_like_bear(self):
+        if self.search_bar.winfo_ismapped():
+            self.search_entry.focus_force()
+            return False
+        if self.goto_bar.winfo_ismapped():
+            self.goto_entry.focus_force()
+            return False
+
+        target = self.protected_range or getattr(self, "_last_search_match", None)
+        self.hide_search(restore_text_focus=False, clear_tags=True)
+        self.hide_goto(restore_text_focus=False)
+        if target:
+            start, end = target
+            self._apply_protected_range(start, end)
+            self.text.mark_set("insert", end)
+            self.text.see(start)
+        elif self.protected_range:
+            self._reapply_protected_highlight()
+        self._force_win32_text_focus()
+        return True
+
+    def _activate_from_taskbar(self):
+        job = getattr(self, "_act_focus_job", None)
+        if job is not None:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+            self._act_focus_job = None
+        if self.root.state() != "iconic":
+            self._restored_from_taskbar = True
+            self.root.lift()
+            if self.protected_range:
+                self.root.after_idle(self._reapply_protected_highlight)
+
+    def _flash_activation_target(self, duration_ms=260):
+        if self.protected_range:
+            start, end = self.protected_range
+        elif 0 <= self.current_match_idx < len(self.search_matches):
+            start, end = self.search_matches[self.current_match_idx]
+        elif getattr(self, "_last_search_match", None):
+            start, end = self._last_search_match
+        else:
+            start, end = "insert linestart", "insert lineend"
+
+        tag = "taskbar_flash"
+        self.text.tag_configure(
+            tag,
+            background=self.skin.get("search_active_bg", "#f59e0b"),
+            foreground=self.skin.get("search_active_fg", "#0b101a"),
+        )
+        self.text.tag_remove(tag, "1.0", tk.END)
+        try:
+            self.text.tag_add(tag, start, end)
+            self.text.tag_raise(tag)
+            self.text.see(start)
+        except tk.TclError:
+            return
+
+        flash_job = getattr(self, "_flash_job", None)
+        if flash_job is not None:
+            try:
+                self.root.after_cancel(flash_job)
+            except Exception:
+                pass
+        self.root.config(cursor="watch")
+        self._flash_job = self.root.after(
+            duration_ms,
+            lambda: (
+                self.text.tag_remove(tag, "1.0", tk.END),
+                self.root.config(cursor=""),
+            ),
+        )
 
     def _start_window_drag(self, event):
         self._win_drag_origin = (
@@ -1099,6 +1216,10 @@ class AmelieNotepad:
             return
         self._refocus_pending = False
         self._focus_lost_at = 0.0
+        if self.always_on_top:
+            self._set_win32_topmost(True)
+        if self.search_bar.winfo_ismapped() or self.goto_bar.winfo_ismapped():
+            return
         if self.protected_range:
             self.root.after_idle(self._reapply_protected_highlight)
 
@@ -1108,10 +1229,28 @@ class AmelieNotepad:
             if focus_widget is None or self.root.focus_displayof() is None:
                 self._focus_lost_at = time.monotonic()
                 self._refocus_pending = True
-                if self.protected_range:
+                saved_range = self.protected_range
+                if self.search_matches:
+                    idx = self.current_match_idx if 0 <= self.current_match_idx < len(self.search_matches) else 0
+                    self._last_search_match = self.search_matches[idx]
+                query = self.search_var.get().strip()
+                if query:
+                    self._saved_search_query = query
+                    if self.current_match_idx >= 0:
+                        self._saved_search_idx = self.current_match_idx
+                query = self.search_var.get().strip()
+                if query:
+                    self._saved_search_query = query
+                    if self.current_match_idx >= 0:
+                        self._saved_search_idx = self.current_match_idx
+                if saved_range:
                     self._apply_protected_highlight_blur()
                 self.hide_search(restore_text_focus=False, clear_tags=False)
                 self.hide_goto(restore_text_focus=False)
+
+                if saved_range:
+                    self.protected_range = saved_range
+                    self.root.after_idle(self._reapply_protected_highlight)
                 if self.always_on_top:
                     self.root.attributes("-topmost", True)
                     self._set_win32_topmost(True)
@@ -1289,18 +1428,6 @@ class AmelieNotepad:
                 pass
         return self.root.focus_displayof() is not None
 
-    def _on_root_focus_out(self, event):
-        if event.widget is not self.root:
-            return
-        self.root.after(30, self._check_focus_lost)
-
-    def _on_root_focus_in(self, event):
-        if event.widget is not self.root:
-            return
-        self._refocus_pending = False
-        self._focus_lost_at = 0.0
-        if self.protected_range:
-            self.root.after_idle(self._reapply_protected_highlight)
 
     def hide_search(self, restore_text_focus=True, clear_tags=True):
         if getattr(self, "_search_debounce_job", None) is not None:
@@ -1323,9 +1450,17 @@ class AmelieNotepad:
                 widget.destroy()
             self.search_matches = []
             self.current_match_idx = -1
+            query = self.search_var.get().strip()
+            if query:
+                self._saved_search_query = query
+                if self.current_match_idx >= 0:
+                    self._saved_search_idx = self.current_match_idx
             self.search_count_lbl.config(text="0 matches")
+            # Clear the query last so search_var's trace does not schedule another scan.
+            self.search_var.set("")
         if restore_text_focus:
             self.text.focus_set()
+
 
     def _apply_protected_highlight_blur(self):
         if not self.protected_range:
@@ -1361,21 +1496,51 @@ class AmelieNotepad:
             self.text.tag_lower("marked_line")
 
     def _on_text_mouse_down(self, event):
-        self.hide_search(restore_text_focus=False, clear_tags=False)
-        self.hide_goto(restore_text_focus=False)
+        clicked_idx = self.text.index(f"@{event.x},{event.y}")
+        was_taskbar_restore = getattr(self, "_restored_from_taskbar", False)
+        self._restored_from_taskbar = False
         self._refocus_pending = False
         self._focus_lost_at = 0.0
-        clicked_idx = self.text.index(f"@{event.x},{event.y}")
+
+        if was_taskbar_restore:
+            target = self.protected_range or getattr(self, "_last_search_match", None)
+            self.hide_search(restore_text_focus=False, clear_tags=True)
+            self.hide_goto(restore_text_focus=False)
+            self.text.tag_remove("search_hit", "1.0", tk.END)
+            self.text.tag_remove("search_active", "1.0", tk.END)
+            if not self._is_window_active():
+                self._bring_to_front()
+            if target:
+                start, end = target
+                self._last_search_match = None
+                self._apply_protected_range(start, end)
+                self.text.mark_set("insert", end)
+                self.text.see(start)
+            else:
+                self.text.mark_set("insert", clicked_idx)
+            self.text.focus_force()
+            self.root.after_idle(self._reapply_protected_highlight)
+            self._update_cursor_status()
+            return "break"
+
+        self.hide_search(restore_text_focus=False, clear_tags=False)
+        self.hide_goto(restore_text_focus=False)
+
         if self.protected_range and self._is_click_inside_protected_geometry(event):
             _start, end = self.protected_range
             if not self._is_window_active():
                 self._bring_to_front()
             self.text.focus_set()
-            self._reapply_protected_highlight()
             self.text.mark_set("insert", end)
+            self._apply_protected_range(_start, end)
+            self.root.after_idle(self._reapply_protected_highlight)
             self._update_cursor_status()
             return "break"
+
+        if not self._is_window_active():
+            self._bring_to_front()
         self.text.focus_set()
+
         for i, (match_start, match_end) in enumerate(self.search_matches):
             if self.text.compare(match_start, "<=", clicked_idx) and self.text.compare(clicked_idx, "<", match_end):
                 self.text.tag_remove("search_hit", match_start, match_end)
@@ -1386,6 +1551,7 @@ class AmelieNotepad:
                 self._apply_protected_range(match_start, match_end)
                 self.text.mark_set("insert", match_end)
                 return "break"
+
         self._clear_protected_highlight()
         self.is_dragging = True
         self.drag_anchor = clicked_idx
@@ -1423,25 +1589,62 @@ class AmelieNotepad:
         return "break"
 
     def _set_win32_clipboard(self, text):
+        if sys.platform != "win32":
+            return False
         try:
             import ctypes
-            from ctypes import wintypes
-            user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
-            win_text = text.replace("\r\n", "\n").replace("\n", "\r\n")
+            user32 = ctypes.windll.user32
+            kernel32 = ctypes.windll.kernel32
+
+            kernel32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+            kernel32.GlobalAlloc.restype = ctypes.c_void_p
+            kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+            kernel32.GlobalLock.restype = ctypes.c_void_p
+            kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+            kernel32.GlobalUnlock.restype = ctypes.c_int
+            kernel32.GlobalFree.argtypes = [ctypes.c_void_p]
+            kernel32.GlobalFree.restype = ctypes.c_void_p
+
+            user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+            user32.OpenClipboard.restype = ctypes.c_int
+            user32.EmptyClipboard.argtypes = []
+            user32.EmptyClipboard.restype = ctypes.c_int
+            user32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+            user32.SetClipboardData.restype = ctypes.c_void_p
+            user32.CloseClipboard.argtypes = []
+            user32.CloseClipboard.restype = ctypes.c_int
+
+            win_text = text.replace("\r\n", "\n").replace("\n", "\r\n").replace("\x00", "")
             raw = win_text.encode("utf-16-le") + b"\x00\x00"
-            h_mem = kernel32.GlobalAlloc(0x0002, len(raw))
+
+            GMEM_MOVEABLE = 0x0002
+            CF_UNICODETEXT = 13
+
+            h_mem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(raw))
             if not h_mem:
                 return False
             ptr = kernel32.GlobalLock(h_mem)
             if not ptr:
+                kernel32.GlobalFree(h_mem)
                 return False
             ctypes.memmove(ptr, raw, len(raw))
             kernel32.GlobalUnlock(h_mem)
-            if not user32.OpenClipboard(self._get_top_hwnd()):
+
+            opened = False
+            for _ in range(5):
+                if user32.OpenClipboard(self._get_top_hwnd()):
+                    opened = True
+                    break
+                time.sleep(0.01)
+            if not opened:
+                kernel32.GlobalFree(h_mem)
                 return False
             try:
                 user32.EmptyClipboard()
-                user32.SetClipboardData(13, h_mem)
+                if not user32.SetClipboardData(CF_UNICODETEXT, h_mem):
+                    kernel32.GlobalFree(h_mem)
+                    return False
+                h_mem = None  # Ownership transferred to Windows clipboard
             finally:
                 user32.CloseClipboard()
             return True
@@ -1465,29 +1668,54 @@ class AmelieNotepad:
         return "break"
 
     def _paste_replace_protected(self, _event=None):
-        if self.protected_range:
-            start, end = self.protected_range
-            clip = self._get_clipboard_text_safe()
-            if not clip:
-                return "break"
-            self.text.delete(start, end)
-            self.text.insert(start, clip)
+        active_range = self.protected_range
+        if not active_range:
+            tag_ranges = self.text.tag_ranges("protected_hl")
+            if len(tag_ranges) >= 2:
+                active_range = (str(tag_ranges[0]), str(tag_ranges[1]))
+        if not active_range:
+            return
+        start, end = active_range
+        if self.text.compare(start, "==", end):
             self._clear_protected_highlight()
-            self._on_content_changed()
+            return
+        clip = self._get_clipboard_text_safe()
+        if not clip:
             return "break"
+        self._last_search_match = None
+        self.text.edit_separator()
+        self.text.delete(start, end)
+        self.text.insert(start, clip)
+        self.text.mark_set("insert", f"{start}+{len(clip)}c")
+        self.text.edit_separator()
+        self._clear_protected_highlight()
+        self._on_content_changed()
+        self._update_cursor_status()
+        return "break"
 
     def _on_text_key_press(self, event):
+        if event.keysym.lower() == "v" and (event.state & 0x4 or event.state & 0x20000):
+            res = self._paste_replace_protected(event)
+            return "break" if res == "break" else res
         if event.state & 0x4 or event.state & 0x20000:
             return
-        if self.protected_range:
+        active_range = self.protected_range
+        if not active_range:
+            tag_ranges = self.text.tag_ranges("protected_hl")
+            if len(tag_ranges) >= 2:
+                active_range = (str(tag_ranges[0]), str(tag_ranges[1]))
+        if active_range:
             if event.keysym in ("Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R", "Caps_Lock", "Escape"):
                 return
             if event.keysym in ("Up", "Down", "Left", "Right", "Home", "End", "Prior", "Next"):
                 self._clear_protected_highlight()
                 return
-            start, end = self.protected_range
-            # Capture and clear protected_range first so re-entrant callbacks cannot re-apply it.
+            start, end = active_range
+            if self.text.compare(start, "==", end):
+                self._clear_protected_highlight()
+                return
             self.protected_range = None
+            self._last_search_match = None
             self.text.tag_remove("protected_hl", "1.0", tk.END)
             self.text.tag_remove("protected_hl_blur", "1.0", tk.END)
             self.text.tag_remove("sel", "1.0", tk.END)
@@ -1604,27 +1832,41 @@ class AmelieNotepad:
     def _focus_editor_only(self, _event=None):
         self._focus_lost_at = 0.0
         self._refocus_pending = False
-        if self.search_bar.winfo_ismapped() and not self.search_matches and self.search_var.get().strip():
-            self.update_search_matches()
+
+        saved_protected = self.protected_range
         matches = list(self.search_matches)
-        idx = self.current_match_idx if 0 <= self.current_match_idx < len(matches) else (0 if matches else -1)
-        target_match = matches[idx] if idx != -1 else getattr(self, "_last_search_match", None)
-        self.hide_search(restore_text_focus=False)
+        if matches:
+            idx = self.current_match_idx if 0 <= self.current_match_idx < len(matches) else 0
+            target_match = matches[idx]
+            self._last_search_match = target_match
+        else:
+            target_match = getattr(self, "_last_search_match", None)
+
+        self.hide_search(restore_text_focus=False, clear_tags=False)
         self.hide_goto(restore_text_focus=False)
+        self.text.tag_remove("search_hit", "1.0", tk.END)
+        self.text.tag_remove("search_active", "1.0", tk.END)
         self.search_matches = []
         self.current_match_idx = -1
-        self._last_search_match = None
+
         self.text.focus_set()
-        if target_match:
+
+        if saved_protected:
+            self._apply_protected_range(*saved_protected)
+            self.text.mark_set("insert", saved_protected[1])
+            self.text.see(saved_protected[0])
+            self.root.after_idle(self._reapply_protected_highlight)
+        elif target_match:
             start, end = target_match
             self._clear_protected_highlight()
             self._apply_protected_range(start, end)
             self.text.mark_set("insert", end)
             self.text.see(start)
             self.root.after_idle(self._reapply_protected_highlight)
-        elif self.protected_range:
-            self._reapply_protected_highlight()
         return "break"
+
+    def _clear_last_search_match_on_range(self):
+        self._last_search_match = None
 
     def _on_gutter_click(self, event):
         clicked_line = int(self.text.index(f"@0,{event.y}").split(".")[0])
@@ -1667,6 +1909,8 @@ class AmelieNotepad:
         if self.search_bar.winfo_ismapped() and event and event.widget is not self.text:
             self.search_entry.focus_force()
             return self._on_search_paste(event)
+        if event and event.widget is self.text:
+            return self._paste_replace_protected(event)
 
     def _get_clipboard_text_safe(self):
         for _ in range(5):
@@ -1709,10 +1953,17 @@ class AmelieNotepad:
             self._activate_unique_search_result()
 
     def _on_search_return(self, _event=None):
+        if not self.search_matches:
+            return "break"
         if len(self.search_matches) == 1:
             self._activate_unique_search_result()
-        else:
-            self.next_match()
+            return "break"
+        start, end = self.search_matches[self.current_match_idx]
+        self.hide_search(restore_text_focus=False, clear_tags=False)
+        self.text.focus_set()
+        self._apply_protected_range(start, end)
+        self.text.mark_set("insert", end)
+        self.text.see(start)
         return "break"
 
     def _activate_unique_search_result(self):
@@ -1733,19 +1984,37 @@ class AmelieNotepad:
     def toggle_search(self):
         if self.search_bar.winfo_ismapped():
             self.hide_search()
-        else:
-            self.hide_goto(restore_text_focus=False)
-            self._clear_search_state_only = True
-            self.text.tag_remove("search_hit", "1.0", tk.END)
-            self.text.tag_remove("search_active", "1.0", tk.END)
-            self.search_matches = []
-            self.current_match_idx = -1
-            self.search_bar.pack(side=tk.TOP, fill=tk.X, after=self.top_bar)
-            self.search_border.pack(side=tk.TOP, fill=tk.X, after=self.search_bar)
-            self.search_entry.focus_force()
-            self.search_entry.select_range(0, tk.END)
-            self.update_search_matches()
+            return "break"
 
+        self.hide_goto(restore_text_focus=False)
+        self._clear_search_state_only = True
+        self.text.tag_remove("search_hit", "1.0", tk.END)
+        self.text.tag_remove("search_active", "1.0", tk.END)
+        self.search_matches = []
+        self.current_match_idx = -1
+
+        saved_query = getattr(self, "_saved_search_query", "")
+        if not self.search_var.get().strip() and saved_query:
+            self.search_var.set(saved_query)
+
+        self.search_bar.pack(side=tk.TOP, fill=tk.X, after=self.top_bar)
+        self.search_border.pack(side=tk.TOP, fill=tk.X, after=self.search_bar)
+        self.search_bar.update_idletasks()
+        self.search_entry.focus_force()
+        self.search_entry.icursor(tk.END)
+        self.search_entry.select_range(0, tk.END)
+
+        try:
+            self.update_search_matches()
+            saved_idx = getattr(self, "_saved_search_idx", -1)
+            if self.search_matches and saved_idx >= 0:
+                target = min(saved_idx, len(self.search_matches) - 1)
+                self.current_match_idx = target
+                self._highlight_active_match()
+                self.search_count_lbl.config(text=f"{target + 1} / {len(self.search_matches)}")
+        except Exception:
+            pass
+        return "break"
     
 
     def _schedule_search_update(self, delay_ms=140):
@@ -1770,10 +2039,14 @@ class AmelieNotepad:
             widget.destroy()
         self.search_matches = []
         self.current_match_idx = -1
+        if not self.search_bar.winfo_ismapped():
+            return
         query = self.search_var.get()
         if not query:
             self.search_count_lbl.config(text="0 matches")
             return
+        if self.protected_range:
+            self._clear_protected_highlight()
         start_pos = "1.0"
         seen_rows = []
         max_matches = 2000
@@ -1809,7 +2082,8 @@ class AmelieNotepad:
             )
             pill.pack(side=tk.LEFT, padx=2)
         if self.search_matches:
-            self.current_match_idx = 0
+            if self.current_match_idx < 0:
+                self.current_match_idx = 0
             self._highlight_active_match()
 
     def _highlight_active_match(self):
@@ -1819,14 +2093,22 @@ class AmelieNotepad:
             self.text.tag_add("search_active", pos, end_pos)
             self.text.tag_raise("search_active")
             self.text.see(pos)
+            self._apply_protected_range(pos, end_pos)
+            self.text.mark_set("insert", end_pos)
             self._redraw_gutter()
 
     def next_match(self):
+        if not self.search_matches and self.search_var.get().strip():
+            self.update_search_matches()
+            return
         if self.search_matches:
             self.current_match_idx = (self.current_match_idx + 1) % len(self.search_matches)
             self._highlight_active_match()
 
     def prev_match(self):
+        if not self.search_matches and self.search_var.get().strip():
+            self.update_search_matches()
+            return
         if self.search_matches:
             self.current_match_idx = (self.current_match_idx - 1) % len(self.search_matches)
             self._highlight_active_match()
@@ -1946,7 +2228,19 @@ class AmelieNotepad:
             return
         if self.text.get("1.0", "end-1c") == self.opened_text:
             return
-        if not messagebox.askyesno("Restore opened version", "Replace everything with the version from when you opened this file?\n\nYour edits since then will be replaced (Ctrl+Z brings them back).", parent=self.root):
+        prev_topmost = self.always_on_top
+        if prev_topmost:
+            self._apply_topmost(False, save=False)
+        try:
+            confirmed = messagebox.askyesno(
+                "Restore opened version",
+                "Replace everything with the version from when you opened this file?\n\nYour edits since then will be replaced (Ctrl+Z brings them back).",
+                parent=self.root,
+            )
+        finally:
+            if prev_topmost:
+                self._apply_topmost(True, save=False)
+        if not confirmed:
             return
         self._clear_protected_highlight()
         self.text.edit_separator()
@@ -1958,7 +2252,7 @@ class AmelieNotepad:
         self.text.see("1.0")
         self._on_content_changed()
         self._update_cursor_status()
-        self.text.focus_set()
+        self.text.focus_force()
 
     def save_file(self, silent=False):
         if not self.current_file:
@@ -2041,6 +2335,8 @@ class AmelieNotepad:
         self._bring_to_front()
         if payload != "__FOCUS__" and os.path.isfile(payload):
             self.load_file(payload)
+        else:
+            self.root.after(20, self._activate_from_taskbar)
 
 
 def main():
