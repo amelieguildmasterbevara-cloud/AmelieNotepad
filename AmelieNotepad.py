@@ -783,26 +783,18 @@ class AmelieNotepad:
             self.bg_canvas.tag_raise(self._text_win_id)
 
     def _minimize_window(self):
-        if self.search_matches:
-            idx = self.current_match_idx if 0 <= self.current_match_idx < len(self.search_matches) else 0
-            self._last_search_match = self.search_matches[idx]
-        elif self.protected_range and not self._last_search_match:
-            self._last_search_match = self.protected_range
-        query = self.search_var.get().strip()
-        if query:
-            self._saved_search_query = query
-            if self.current_match_idx >= 0:
-                self._saved_search_idx = self.current_match_idx
         self.hide_search(restore_text_focus=False, clear_tags=False)
         self.hide_goto(restore_text_focus=False)
-        self._restored_from_taskbar = True
         self.root.iconify()
 
     def _on_window_map(self, _event=None):
         def _on_map_settled():
             self._sync_bg_canvas()
             self._redraw_gutter()
-            self._activate_from_taskbar()
+            if self.always_on_top:
+                self._set_win32_topmost(True)
+            if self.protected_range:
+                self._reapply_protected_highlight()
 
         self.root.after(20, _on_map_settled)
 
@@ -854,15 +846,7 @@ class AmelieNotepad:
         return True
 
     def _activate_from_taskbar(self):
-        job = getattr(self, "_act_focus_job", None)
-        if job is not None:
-            try:
-                self.root.after_cancel(job)
-            except Exception:
-                pass
-            self._act_focus_job = None
         if self.root.state() != "iconic":
-            self._restored_from_taskbar = True
             self.root.lift()
             if self.protected_range:
                 self.root.after_idle(self._reapply_protected_highlight)
@@ -1284,15 +1268,6 @@ class AmelieNotepad:
             self._reapply_protected_highlight()
         return "break"
 
-    def _reapply_protected_highlight(self):
-        if self.protected_range:
-            s, e = self.protected_range
-            self.text.tag_remove("sel", "1.0", "end")
-            self.text.tag_remove("protected_hl_blur", "1.0", "end")
-            self.text.tag_add("protected_hl", s, e)
-            self.text.tag_raise("protected_hl")
-            self.text.tag_lower("marked_line")
-
     def _on_escape(self, _event=None):
         if self.search_bar.winfo_ismapped() or self.goto_bar.winfo_ismapped():
             self.hide_search()
@@ -1497,31 +1472,8 @@ class AmelieNotepad:
 
     def _on_text_mouse_down(self, event):
         clicked_idx = self.text.index(f"@{event.x},{event.y}")
-        was_taskbar_restore = getattr(self, "_restored_from_taskbar", False)
-        self._restored_from_taskbar = False
         self._refocus_pending = False
         self._focus_lost_at = 0.0
-
-        if was_taskbar_restore:
-            target = self.protected_range or getattr(self, "_last_search_match", None)
-            self.hide_search(restore_text_focus=False, clear_tags=True)
-            self.hide_goto(restore_text_focus=False)
-            self.text.tag_remove("search_hit", "1.0", tk.END)
-            self.text.tag_remove("search_active", "1.0", tk.END)
-            if not self._is_window_active():
-                self._bring_to_front()
-            if target:
-                start, end = target
-                self._last_search_match = None
-                self._apply_protected_range(start, end)
-                self.text.mark_set("insert", end)
-                self.text.see(start)
-            else:
-                self.text.mark_set("insert", clicked_idx)
-            self.text.focus_force()
-            self.root.after_idle(self._reapply_protected_highlight)
-            self._update_cursor_status()
-            return "break"
 
         self.hide_search(restore_text_focus=False, clear_tags=False)
         self.hide_goto(restore_text_focus=False)
