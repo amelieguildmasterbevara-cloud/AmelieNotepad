@@ -1056,13 +1056,11 @@ class AmelieNotepad:
         self.root.bind("<FocusOut>", self._on_root_focus_out)
         self.root.bind("<FocusIn>", self._on_root_focus_in)
 
-        for seq in ("<Control-e>", "<Control-q>", "<Double-Button-1>", "<Triple-Button-1>", "<B1-Motion>", "<B1-Leave>", "<B1-Enter>"):
+        for seq in ("<Control-q>", "<Double-Button-1>", "<Triple-Button-1>", "<B1-Motion>", "<B1-Leave>", "<B1-Enter>"):
             self.text.unbind_class("Text", seq)
 
         self.text.bind("<Control-q>", self._select_word_protected)
         self.text.bind("<Control-Q>", self._select_word_protected)
-        self.text.bind("<Control-e>", self._select_function_protected)
-        self.text.bind("<Control-E>", self._select_function_protected)
         self.text.bind("<Shift-End>", self._select_to_line_end_protected)
         self.text.bind("<Shift-Home>", self._select_to_line_start_protected)
         self.text.bind("<Control-v>", self._paste_replace_protected)
@@ -1215,23 +1213,6 @@ class AmelieNotepad:
         self._apply_protected_range(f"{line_num}.{start_col}", f"{line_num}.{end_col}")
         return "break"
 
-    def _select_function_protected(self, event=None):
-        if event and event.widget in (self.search_entry, self.goto_entry):
-            return
-        line_num, col = map(int, self.text.index("insert").split("."))
-        line_text = self.text.get(f"{line_num}.0", f"{line_num}.end")
-        if not line_text:
-            return "break"
-        open_idx = line_text.find("(", max(0, col - 1))
-        if open_idx == -1:
-            return self._select_word_protected(event)
-        close_idx = line_text.find(")", open_idx)
-        end_col = close_idx + 1 if close_idx != -1 else len(line_text)
-        start_col = open_idx
-        while start_col > 0 and (line_text[start_col - 1].isalnum() or line_text[start_col - 1] in ("_", ".")):
-            start_col -= 1
-        self._apply_protected_range(f"{line_num}.{start_col}", f"{line_num}.{end_col}")
-        return "break"
 
     def _select_to_line_end_protected(self, _event=None):
         ins = self.text.index("insert")
@@ -1328,17 +1309,23 @@ class AmelieNotepad:
             except Exception:
                 pass
             self._search_debounce_job = None
+        self._search_gen = getattr(self, "_search_gen", 0) + 1
         if self.search_matches:
             idx = self.current_match_idx if 0 <= self.current_match_idx < len(self.search_matches) else 0
             self._last_search_match = self.search_matches[idx]
         if self.search_bar.winfo_ismapped():
             self.search_bar.pack_forget()
             self.search_border.pack_forget()
-            if clear_tags:
-                self.text.tag_remove("search_hit", "1.0", tk.END)
-                self.text.tag_remove("search_active", "1.0", tk.END)
-            if restore_text_focus:
-                self.text.focus_set()
+        if clear_tags:
+            self.text.tag_remove("search_hit", "1.0", tk.END)
+            self.text.tag_remove("search_active", "1.0", tk.END)
+            for widget in self.search_pills_frame.winfo_children():
+                widget.destroy()
+            self.search_matches = []
+            self.current_match_idx = -1
+            self.search_count_lbl.config(text="0 matches")
+        if restore_text_focus:
+            self.text.focus_set()
 
     def _apply_protected_highlight_blur(self):
         if not self.protected_range:
@@ -1499,22 +1486,36 @@ class AmelieNotepad:
                 self._clear_protected_highlight()
                 return
             start, end = self.protected_range
+            # Capture and clear protected_range first so re-entrant callbacks cannot re-apply it.
+            self.protected_range = None
+            self.text.tag_remove("protected_hl", "1.0", tk.END)
+            self.text.tag_remove("protected_hl_blur", "1.0", tk.END)
+            self.text.tag_remove("sel", "1.0", tk.END)
+            self.text.edit_separator()
             self.text.delete(start, end)
-            self._clear_protected_highlight()
+            self.text.mark_set("insert", start)
             if event.keysym in ("BackSpace", "Delete"):
+                self.text.edit_separator()
                 self._on_content_changed()
+                self._update_cursor_status()
                 return "break"
             if event.keysym == "Return":
                 self.text.insert(start, "\n")
+                self.text.edit_separator()
                 self._on_content_changed()
+                self._update_cursor_status()
                 return "break"
             if event.keysym == "Tab":
                 self.text.insert(start, "    ")
+                self.text.edit_separator()
                 self._on_content_changed()
+                self._update_cursor_status()
                 return "break"
             if event.char and event.char.isprintable():
                 self.text.insert(start, event.char)
+                self.text.edit_separator()
                 self._on_content_changed()
+                self._update_cursor_status()
                 return "break"
 
     def _on_text_key_release(self, _event=None):
@@ -1691,9 +1692,16 @@ class AmelieNotepad:
         else:
             ins = self.search_entry.index(tk.INSERT)
             new_query = current[:ins] + clip + current[ins:]
+        if getattr(self, "_search_debounce_job", None) is not None:
+            try:
+                self.root.after_cancel(self._search_debounce_job)
+            except Exception:
+                pass
+            self._search_debounce_job = None
+        self._last_search_match = None
         self.search_var.set(new_query)
         self.search_entry.icursor(ins + len(clip))
-        self.root.after_idle(self._finish_unique_search_paste)
+        self.update_search_matches()
         return "break"
 
     def _finish_unique_search_paste(self):
@@ -1727,6 +1735,11 @@ class AmelieNotepad:
             self.hide_search()
         else:
             self.hide_goto(restore_text_focus=False)
+            self._clear_search_state_only = True
+            self.text.tag_remove("search_hit", "1.0", tk.END)
+            self.text.tag_remove("search_active", "1.0", tk.END)
+            self.search_matches = []
+            self.current_match_idx = -1
             self.search_bar.pack(side=tk.TOP, fill=tk.X, after=self.top_bar)
             self.search_border.pack(side=tk.TOP, fill=tk.X, after=self.search_bar)
             self.search_entry.focus_force()
