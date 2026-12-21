@@ -144,6 +144,102 @@ SKINS = {
         "line_spacing": 2,
         "frame_thickness": 2,
     },
+"sanguine_rose": {
+        "label": "Sanguine Rose",
+        "alpha": 0.84,
+        "bg_main": "#0b0406",
+        "bg_panel": "#14070b",
+        "bg_input": "#210b11",
+        "border": "#6e1324",
+        "gutter_bg": "#0e0508",
+        "gutter_divider": "#2d0c14",
+        "accent": "#a81c33",
+        "text_fg": "#e8d6da",
+        "muted_fg": "#855963",
+        "highlight_bg": "#8b0014",
+        "highlight_fg": "#ffe8ec",
+        "marker_row_bg": "#240910",
+        "search_hit_bg": "#3b101b",
+        "search_hit_fg": "#f2d5dc",
+        "search_active_bg": "#b3001b",
+        "search_active_fg": "#fff5f7",
+        "pill_active_fg": "#fff5f7",
+        "status_ok_fg": "#b85d6e",
+        "scroll_trough": "#0e0508",
+        "scroll_thumb": "#4d0d19",
+        "scroll_active": "#a81c33",
+        "title_fg": "#e8d6da",
+        "editor_font": ("Consolas", 11),
+        "gutter_font": ("Consolas", 10),
+        "ui_font": ("Segoe UI", 9),
+        "ui_font_bold": ("Segoe UI", 9, "bold"),
+        "line_spacing": 2,
+        "frame_thickness": 2,
+    },
+    "death_veil": {
+        "label": "Death",
+        "alpha": 0.86,
+        "bg_main": "#050506",
+        "bg_panel": "#0c0c0e",
+        "bg_input": "#16161a",
+        "border": "#3c3c44",
+        "gutter_bg": "#08080a",
+        "gutter_divider": "#1e1e24",
+        "accent": "#8e8e99",
+        "text_fg": "#d4d4d8",
+        "muted_fg": "#63636e",
+        "highlight_bg": "#52525b",
+        "highlight_fg": "#fafafa",
+        "marker_row_bg": "#17171b",
+        "search_hit_bg": "#232329",
+        "search_hit_fg": "#e4e4e8",
+        "search_active_bg": "#a1a1aa",
+        "search_active_fg": "#09090b",
+        "pill_active_fg": "#09090b",
+        "status_ok_fg": "#9ca3af",
+        "scroll_trough": "#08080a",
+        "scroll_thumb": "#2c2c33",
+        "scroll_active": "#8e8e99",
+        "title_fg": "#d4d4d8",
+        "editor_font": ("Cascadia Mono", 11),
+        "gutter_font": ("Cascadia Mono", 10),
+        "ui_font": ("Segoe UI", 9),
+        "ui_font_bold": ("Segoe UI", 9, "bold"),
+        "line_spacing": 2,
+        "frame_thickness": 2,
+    },
+    "matrix_grid": {
+        "label": "Matrix",
+        "alpha": 0.84,
+        "bg_main": "#040a06",
+        "bg_panel": "#09150d",
+        "bg_input": "#0f2416",
+        "border": "#00ff41",
+        "gutter_bg": "#061009",
+        "gutter_divider": "#13331d",
+        "accent": "#39ff14",
+        "text_fg": "#b8ffbe",
+        "muted_fg": "#4a8f58",
+        "highlight_bg": "#00ff41",
+        "highlight_fg": "#030b05",
+        "marker_row_bg": "#0d2b17",
+        "search_hit_bg": "#154724",
+        "search_hit_fg": "#dcffe0",
+        "search_active_bg": "#9eff00",
+        "search_active_fg": "#040d06",
+        "pill_active_fg": "#030b05",
+        "status_ok_fg": "#00ff41",
+        "scroll_trough": "#061009",
+        "scroll_thumb": "#1b5e2e",
+        "scroll_active": "#39ff14",
+        "title_fg": "#b8ffbe",
+        "editor_font": ("Cascadia Mono", 11),
+        "gutter_font": ("Cascadia Mono", 10),
+        "ui_font": ("Cascadia Mono", 9),
+        "ui_font_bold": ("Cascadia Mono", 9, "bold"),
+        "line_spacing": 2,
+        "frame_thickness": 2,
+    },
 }
 
 SKIN_ORDER = list(SKINS.keys())
@@ -495,7 +591,7 @@ class AmelieNotepad:
             available = {f.lower() for f in tkfont.families(self.root)}
             if family.lower() in available:
                 return (family, *rest)
-            for fallback in ("Cascadia Code", "Consolas", "Segoe UI"):
+            for fallback in ("Comic Sans MS", "Cascadia Code", "Consolas", "Segoe UI"):
                 if fallback.lower() in available:
                     return (fallback, *rest)
         except Exception:
@@ -1064,8 +1160,9 @@ class AmelieNotepad:
         self.gutter.configure(bg=s["gutter_bg"])
         self.gutter_divider.configure(bg=s["gutter_divider"])
 
+        btn_fg = s["title_fg"] if skin_key == "comic_pop" else s["text_fg"]
         btn_cfg = {
-            "bg": s["bg_panel"], "fg": s["text_fg"],
+            "bg": s["bg_panel"], "fg": btn_fg,
             "activebackground": s["bg_input"], "activeforeground": s["accent"], "font": self.ui_font,
         }
         for b in self.top_buttons + [
