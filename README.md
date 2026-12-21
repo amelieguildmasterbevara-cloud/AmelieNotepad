@@ -22,7 +22,7 @@ dismisses the bars so your editor view is never obstructed when you return.
 
 | Shortcut | Action |
 | :--- | :--- |
-| **`Ctrl + Q`** | Select & lock 1 word (`token`) at cursor |
+| **`Del`** | Delete
 | **`Ctrl + A`** / **`Alt + A`** | Select & lock entire file |
 | **`Ctrl + C`** / **`Ctrl + V`** | Copy or paste-replace locked selection |
 | **`Ctrl + S`** | Save file (with pre-save backup) |
