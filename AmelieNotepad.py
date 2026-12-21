@@ -80,38 +80,6 @@ SKINS = {
         "line_spacing": 2,
         "frame_thickness": 2,
     },
-    "matrix_grid": {
-        "label": "Matrix",
-        "alpha": 0.84,
-        "bg_main": "#040a06",
-        "bg_panel": "#09150d",
-        "bg_input": "#0f2416",
-        "border": "#00ff41",
-        "gutter_bg": "#061009",
-        "gutter_divider": "#13331d",
-        "accent": "#39ff14",
-        "text_fg": "#b8ffbe",
-        "muted_fg": "#4a8f58",
-        "highlight_bg": "#00ff41",
-        "highlight_fg": "#030b05",
-        "marker_row_bg": "#0d2b17",
-        "search_hit_bg": "#154724",
-        "search_hit_fg": "#dcffe0",
-        "search_active_bg": "#9eff00",
-        "search_active_fg": "#040d06",
-        "pill_active_fg": "#030b05",
-        "status_ok_fg": "#00ff41",
-        "scroll_trough": "#061009",
-        "scroll_thumb": "#1b5e2e",
-        "scroll_active": "#39ff14",
-        "title_fg": "#b8ffbe",
-        "editor_font": ("Cascadia Mono", 11),
-        "gutter_font": ("Cascadia Mono", 10),
-        "ui_font": ("Cascadia Mono", 9),
-        "ui_font_bold": ("Cascadia Mono", 9, "bold"),
-        "line_spacing": 2,
-        "frame_thickness": 2,
-    },
     "glass_veil": {
         "label": "Glass Veil",
         "alpha": 0.64,
@@ -240,38 +208,7 @@ SKINS = {
         "line_spacing": 3,
         "frame_thickness": 2,
     },
-    "matrix_beacon": {
-        "label": "Matrix Beacon",
-        "alpha": 0.84,
-        "bg_main": "#040a06",
-        "bg_panel": "#09150d",
-        "bg_input": "#0f2416",
-        "border": "#00ff41",
-        "gutter_bg": "#061009",
-        "gutter_divider": "#13331d",
-        "accent": "#39ff14",
-        "text_fg": "#b8ffbe",
-        "muted_fg": "#4a8f58",
-        "highlight_bg": "#facc15",
-        "highlight_fg": "#090b0f",
-        "marker_row_bg": "#0d2b17",
-        "search_hit_bg": "#154724",
-        "search_hit_fg": "#dcffe0",
-        "search_active_bg": "#9eff00",
-        "search_active_fg": "#040d06",
-        "pill_active_fg": "#090b0f",
-        "status_ok_fg": "#00ff41",
-        "scroll_trough": "#061009",
-        "scroll_thumb": "#1b5e2e",
-        "scroll_active": "#39ff14",
-        "title_fg": "#b8ffbe",
-        "editor_font": ("Cascadia Mono", 11),
-        "gutter_font": ("Cascadia Mono", 10),
-        "ui_font": ("Cascadia Mono", 9),
-        "ui_font_bold": ("Cascadia Mono", 9, "bold"),
-        "line_spacing": 2,
-        "frame_thickness": 2,
-    },
+    
 }
 
 SKIN_ORDER = list(SKINS.keys())
@@ -1959,35 +1896,85 @@ class AmelieNotepad:
         self._refresh_marker_tags()
 
     def _load_bear_image(self):
-        filename = "Background.png" if self.bear_img_mode == "bg" else "AmelieNotepad.png"
-        candidates = [
-            os.path.join(self.res_dir, filename),
-            os.path.join(self.app_dir, filename),
-            os.path.join(self.app_dir, "dist", filename),
-        ]
-        path = next((p for p in candidates if os.path.isfile(p)), None)
+        if self.bear_img_mode == "eye":
+            filenames = ["Eye.png", "Eye.jpg", "Eye.jpeg"]
+            target_size = 140
+        elif self.bear_img_mode == "bg":
+            filenames = ["Background.png"]
+            target_size = 160
+        else:
+            filenames = ["Bear.jpeg", "Bear.jpg", "AmelieNotepad.png"]
+            target_size = 140
+        path = None
+        for filename in filenames:
+            candidates = [
+                os.path.join(self.res_dir, filename),
+                os.path.join(self.app_dir, filename),
+                os.path.join(self.app_dir, "dist", filename),
+            ]
+            path = next((p for p in candidates if os.path.isfile(p)), None)
+            if path:
+                break
         if not path:
             return None
         try:
             if HAS_PIL:
                 img = Image.open(path).convert("RGBA")
-                img.thumbnail((96, 96), Image.Resampling.LANCZOS)
+                img.thumbnail((target_size, target_size), Image.Resampling.LANCZOS)
                 return ImageTk.PhotoImage(img)
             img = tk.PhotoImage(file=path)
-            factor = max(1, img.width() // 96)
+            factor = max(1, img.width() // target_size)
             return img.subsample(factor, factor)
         except Exception:
             return None
 
-    def cycle_bear_image(self):
-        self.bear_img_mode = "bg" if self.bear_img_mode == "icon" else "icon"
+    def set_bear_image_mode(self, mode):
+        self.bear_img_mode = mode
         photo = self._load_bear_image()
         if photo is not None:
             self._bear_btn_icon = photo
-            self.floating_bear.configure(image=self._bear_btn_icon, text="")
+            self.floating_bear.configure(image=self._bear_btn_icon, text="", width=0, height=0)
         else:
-            self.floating_bear.configure(image="", text="🧸")
+            s = self.skin
+            self.floating_bear.configure(
+                image="",
+                text="BEAR",
+                fg=s["accent"],
+                bg=s["bg_panel"],
+                font=self.ui_font_bold,
+                padx=8,
+                pady=6,
+            )
+        if self.bear_toggle_on:
+            self.floating_bear.place(relx=1.0, x=-34, y=10, anchor="ne")
+            self.floating_bear.lift()
         self._save_settings()
+
+    def cycle_bear_image(self):
+        order = ("icon", "bg", "eye")
+        try:
+            idx = (order.index(self.bear_img_mode) + 1) % len(order)
+        except ValueError:
+            idx = 0
+        self.set_bear_image_mode(order[idx])
+
+    def _show_bear_menu(self):
+        menu = tk.Menu(self.root, tearoff=0)
+        menu.add_command(label="Bear (Bear.jpeg)", command=lambda: self.set_bear_image_mode("icon"))
+        menu.add_command(label="Background", command=lambda: self.set_bear_image_mode("bg"))
+        menu.add_command(label="Eye (Eye.png)", command=lambda: self.set_bear_image_mode("eye"))
+        menu.add_separator()
+        menu.add_command(label="Cycle Next", command=self.cycle_bear_image)
+        menu.add_command(label="Hide Bear", command=self._toggle_bear_in_editor)
+        x = self.floating_bear.winfo_rootx()
+        y = self.floating_bear.winfo_rooty() + self.floating_bear.winfo_height()
+        try:
+            menu.tk_popup(x, y)
+        finally:
+            try:
+                menu.grab_release()
+            except Exception:
+                pass
 
     def _toggle_bear_in_editor(self):
         self.bear_toggle_on = not self.bear_toggle_on
