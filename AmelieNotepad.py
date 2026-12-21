@@ -208,7 +208,38 @@ SKINS = {
         "line_spacing": 3,
         "frame_thickness": 2,
     },
-    
+    "aura_theme": {
+        "label": "Aura Theme",
+        "alpha": 0.84,
+        "bg_main": "#15141b",
+        "bg_panel": "#211d26",
+        "bg_input": "#110f18",
+        "border": "#a277ff",
+        "gutter_bg": "#15141b",
+        "gutter_divider": "#2d2b38",
+        "accent": "#61ffca",
+        "text_fg": "#edecee",
+        "muted_fg": "#8a849e",
+        "highlight_bg": "#a277ff",
+        "highlight_fg": "#15141b",
+        "marker_row_bg": "#2d2b38",
+        "search_hit_bg": "#3d375e",
+        "search_hit_fg": "#edecee",
+        "search_active_bg": "#61ffca",
+        "search_active_fg": "#15141b",
+        "pill_active_fg": "#15141b",
+        "status_ok_fg": "#61ffca",
+        "scroll_trough": "#15141b",
+        "scroll_thumb": "#2d2b38",
+        "scroll_active": "#61ffca",
+        "title_fg": "#edecee",
+        "editor_font": ("Cascadia Mono", 12),
+        "gutter_font": ("Cascadia Mono", 11),
+        "ui_font": ("Segoe UI", 9, "bold"),
+        "ui_font_bold": ("Segoe UI", 9, "bold"),
+        "line_spacing": 2,
+        "frame_thickness": 2,
+    },
 }
 
 SKIN_ORDER = list(SKINS.keys())
@@ -844,9 +875,17 @@ class AmelieNotepad:
 
             try:
                 dwmapi = ctypes.windll.dwmapi
+                DWMWA_WINDOW_CORNER_PREFERENCE = 33
+                DWMWCP_DONOTROUND = 1
                 DWMWA_BORDER_COLOR = 34
                 DWMWA_CAPTION_COLOR = 35
                 DWMWA_COLOR_NONE = 0xFFFFFFFE
+
+                corner = ctypes.c_int(DWMWCP_DONOTROUND)
+                dwmapi.DwmSetWindowAttribute(
+                    hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ctypes.byref(corner), ctypes.sizeof(corner)
+                )
+
                 none_color = ctypes.c_uint32(DWMWA_COLOR_NONE)
                 dwmapi.DwmSetWindowAttribute(
                     hwnd, DWMWA_BORDER_COLOR, ctypes.byref(none_color), ctypes.sizeof(none_color)
@@ -861,6 +900,41 @@ class AmelieNotepad:
             ex_style = (ex_style | WS_EX_APPWINDOW) & ~WS_EX_TOOLWINDOW
             user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style)
 
+            WM_NCCALCSIZE = 0x0083
+            WM_NCACTIVATE = 0x0086
+            GWL_WNDPROC = -4
+
+            is_64 = ctypes.sizeof(ctypes.c_void_p) == 8
+            LRESULT = ctypes.c_longlong if is_64 else ctypes.c_long
+            WPARAM = ctypes.c_ulonglong if is_64 else ctypes.c_ulong
+            LPARAM = ctypes.c_longlong if is_64 else ctypes.c_long
+            WNDPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_void_p, ctypes.c_uint, WPARAM, LPARAM)
+
+            SetWindowLongPtr = user32.SetWindowLongPtrW if is_64 else user32.SetWindowLongW
+            SetWindowLongPtr.argtypes = [ctypes.c_void_p, ctypes.c_int, WNDPROC]
+            SetWindowLongPtr.restype = LRESULT
+
+            CallWindowProc = user32.CallWindowProcW
+            CallWindowProc.argtypes = [LRESULT, ctypes.c_void_p, ctypes.c_uint, WPARAM, LPARAM]
+            CallWindowProc.restype = LRESULT
+
+            def _borderless_wndproc(h, msg, wparam, lparam):
+                prev = self._prev_wndproc
+                if not prev:
+                    return 0
+                if msg == WM_NCACTIVATE:
+                    # Keep non-client active state so DWM does not paint a white unfocused border.
+                    return CallWindowProc(prev, h, msg, 1, -1)
+                if msg == WM_NCCALCSIZE and wparam:
+                    return 0
+                return CallWindowProc(prev, h, msg, wparam, lparam)
+
+            self._wndproc_ref = WNDPROC(_borderless_wndproc)
+            prev_proc = SetWindowLongPtr(hwnd, GWL_WNDPROC, self._wndproc_ref)
+            if prev_proc:
+                self._prev_wndproc = prev_proc
+            else:
+                self._wndproc_ref = None
             SWP_FRAMECHANGED = 0x0020
             SWP_NOMOVE = 0x0002
             SWP_NOSIZE = 0x0001
