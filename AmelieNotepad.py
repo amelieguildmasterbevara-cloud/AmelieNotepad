@@ -1213,11 +1213,8 @@ class AmelieNotepad:
         self.root.bind("<FocusOut>", self._on_root_focus_out)
         self.root.bind("<FocusIn>", self._on_root_focus_in)
 
-        for seq in ("<Control-q>", "<Double-Button-1>", "<Triple-Button-1>", "<B1-Motion>", "<B1-Leave>", "<B1-Enter>"):
+        for seq in ("<Double-Button-1>", "<Triple-Button-1>", "<B1-Motion>", "<B1-Leave>", "<B1-Enter>"):
             self.text.unbind_class("Text", seq)
-
-        self.text.bind("<Control-q>", self._select_word_protected)
-        self.text.bind("<Control-Q>", self._select_word_protected)
         self.text.bind("<Shift-End>", self._select_to_line_end_protected)
         self.text.bind("<Shift-Home>", self._select_to_line_start_protected)
         self.text.bind("<Control-v>", self._paste_replace_protected)
@@ -1353,6 +1350,22 @@ class AmelieNotepad:
         self.text.tag_remove("sel", "1.0", tk.END)
         self._update_cursor_status()
 
+    def _get_active_protected_range(self):
+        tag_ranges = self.text.tag_ranges("protected_hl")
+        if len(tag_ranges) > 2:
+            self._clear_protected_highlight()
+            return None
+        if self.protected_range:
+            start, end = self.protected_range
+            if self.text.compare(start, "<", end):
+                return (start, end)
+        if len(tag_ranges) == 2:
+            start, end = str(tag_ranges[0]), str(tag_ranges[1])
+            if self.text.compare(start, "<", end):
+                self.protected_range = (start, end)
+                return (start, end)
+        return None
+
     def _select_all_protected(self, event=None):
         if event and event.widget in (self.search_entry, self.goto_entry):
             return
@@ -1361,28 +1374,6 @@ class AmelieNotepad:
         if end_idx != "1.0":
             self._apply_protected_range("1.0", end_idx)
         return "break"
-
-    def _select_word_protected(self, event=None):
-        if event and event.widget in (self.search_entry, self.goto_entry):
-            return
-        line_num, col = map(int, self.text.index("insert").split("."))
-        line_text = self.text.get(f"{line_num}.0", f"{line_num}.end")
-        if not line_text:
-            return "break"
-        is_word = lambda ch: ch.isalnum() or ch == "_"
-        if col >= len(line_text) and col > 0 and is_word(line_text[col - 1]):
-            col -= 1
-        if col >= len(line_text) or not is_word(line_text[col]):
-            return "break"
-        start_col = col
-        while start_col > 0 and is_word(line_text[start_col - 1]):
-            start_col -= 1
-        end_col = col + 1
-        while end_col < len(line_text) and is_word(line_text[end_col]):
-            end_col += 1
-        self._apply_protected_range(f"{line_num}.{start_col}", f"{line_num}.{end_col}")
-        return "break"
-
 
     def _select_to_line_end_protected(self, _event=None):
         ins = self.text.index("insert")
@@ -1676,11 +1667,7 @@ class AmelieNotepad:
         return "break"
 
     def _paste_replace_protected(self, _event=None):
-        active_range = self.protected_range
-        if not active_range:
-            tag_ranges = self.text.tag_ranges("protected_hl")
-            if len(tag_ranges) >= 2:
-                active_range = (str(tag_ranges[0]), str(tag_ranges[1]))
+        active_range = self._get_active_protected_range()
         if not active_range:
             return
         start, end = active_range
@@ -1702,11 +1689,7 @@ class AmelieNotepad:
         return "break"
 
     def _step_protected_highlight(self, direction):
-        active_range = self.protected_range
-        if not active_range:
-            tag_ranges = self.text.tag_ranges("protected_hl")
-            if len(tag_ranges) >= 2:
-                active_range = (str(tag_ranges[0]), str(tag_ranges[1]))
+        active_range = self._get_active_protected_range()
         if not active_range:
             return False
 
@@ -1756,12 +1739,9 @@ class AmelieNotepad:
             return "break" if res == "break" else res
         if event.state & 0x4 or event.state & 0x20000:
             return
-        active_range = self.protected_range
-        if not active_range:
-            tag_ranges = self.text.tag_ranges("protected_hl")
-            if len(tag_ranges) >= 2:
-                active_range = (str(tag_ranges[0]), str(tag_ranges[1]))
+        active_range = self._get_active_protected_range()
         if active_range:
+
             if event.keysym in ("Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R", "Caps_Lock", "Escape"):
                 return
             if event.keysym in ("Left", "Right") and not (event.state & 0x1):
@@ -1785,6 +1765,8 @@ class AmelieNotepad:
             self.text.delete(start, end)
             self.text.mark_set("insert", start)
             if event.keysym in ("BackSpace", "Delete"):
+                self.text.tag_remove("protected_hl", "1.0", tk.END)
+                self.text.tag_remove("protected_hl_blur", "1.0", tk.END)
                 self.text.edit_separator()
                 self._on_content_changed()
                 self._update_cursor_status()
