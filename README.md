@@ -11,6 +11,7 @@ An ultra-lightweight (~30 MB RAM) custom code and text editor CTRL-C and CTRL-V 
 * **Alt-Tab Focus Protection:** Opening the Search (`Ctrl + F`) or Go-To Line (`Ctrl + G`) bar lets you jump through code quickly, and losing window focus (such as Alt-Tabbing back into a game) automatically
 dismisses the bars so your editor view is never obstructed when you return.
 * **Don't make extra spaces when you copy things from websites:** Search a block and then tab out to copy a text to replace it with then hop back on or if you have pin activated click to activate the notepad then paste.
+* **Duplicate / Multi-Match Warning Highlights:** Searching a single unique match keeps your normal skin highlight (and locked selection behavior), while multiple matches—or a capped `2000+` scan—automatically flip `search_hit` and `search_active` into high-contrast warning colors so duplicate hits stand out immediately.
 * **Search with Clickable Row Pills:** Highlights all matches across the file and displays clickable line pills (`L42`, `L188`, etc.) directly inside the search bar for one-click jumping.
 * **Restore to Opened Version (`Ctrl + R`):** Put the file back exactly as it was when you opened it, with a confirmation first. `Ctrl + Z` brings your edits back if you restore by mistake.
 * **Single-Instance Window, Auto-Save & File-Switch Protection:** Opening another file from Windows Explorer forwards it into your existing window instead of spawning duplicate windows. If the window is minimized or in the background, it is restored and brought to the front with focus. If your current file has unsaved edits, it automatically saves and creates a backup before switching. Saves on exit.
@@ -35,6 +36,8 @@ dismisses the bars so your editor view is never obstructed when you return.
 | **`F3`** | Jump to next marked row (wraps to the first) |
 | **`F5`** | Jump to the beginning of the row |
 | **`Esc`** | Close Search / Go-To bar, or clear active highlight |
+| **`Left Arrow Key`** | Moves highlight 1 space or removes 1 space to left
+| **`Right Arrow Key`** | Inverted
 
 ## Building the Standalone `.exe` (Windows)
 
