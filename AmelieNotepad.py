@@ -909,16 +909,13 @@ class AmelieNotepad:
                 dwmapi = ctypes.windll.dwmapi
                 DWMWA_BORDER_COLOR = 34
                 DWMWA_CAPTION_COLOR = 35
-                hex_color = self.skin.get("border", "#2ad4eb").lstrip("#")
-                r = int(hex_color[0:2], 16)
-                g = int(hex_color[2:4], 16)
-                b = int(hex_color[4:6], 16)
-                colorref = ctypes.c_uint32((b << 16) | (g << 8) | r)
+                DWMWA_COLOR_NONE = 0xFFFFFFFE
+                none_color = ctypes.c_uint32(DWMWA_COLOR_NONE)
                 dwmapi.DwmSetWindowAttribute(
-                    hwnd, DWMWA_BORDER_COLOR, ctypes.byref(colorref), ctypes.sizeof(colorref)
+                    hwnd, DWMWA_BORDER_COLOR, ctypes.byref(none_color), ctypes.sizeof(none_color)
                 )
                 dwmapi.DwmSetWindowAttribute(
-                    hwnd, DWMWA_CAPTION_COLOR, ctypes.byref(colorref), ctypes.sizeof(colorref)
+                    hwnd, DWMWA_CAPTION_COLOR, ctypes.byref(none_color), ctypes.sizeof(none_color)
                 )
             except Exception:
                 pass
