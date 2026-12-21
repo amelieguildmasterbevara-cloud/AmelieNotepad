@@ -42,5 +42,5 @@ dismisses the bars so your editor view is never obstructed when you return.
 
 ```bash
 pip install pyinstaller
-python -m PyInstaller --noconsole --clean --onefile --icon="AmelieNotepad.ico" --add-data "AmelieNotepad.ico;." --add-data "AmelieNotepad.png;." --add-data "Background.png;." --name "AmelieNotepad" AmelieNotepad.py
+python -m PyInstaller --noconsole --clean --onefile --icon="AmelieNotepad.ico" --add-data "AmelieNotepad.png;." --add-data "Background.png;." --add-data "Bear.jpeg;." --add-data "Eye.png;." --name "AmelieNotepad" AmelieNotepad.py
 ```
