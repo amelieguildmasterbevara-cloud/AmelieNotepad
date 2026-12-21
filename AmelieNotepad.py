@@ -385,8 +385,10 @@ class AmelieNotepad:
         self.ui_font_bold = skin["ui_font_bold"]
 
         self.root.title("AmelieNotepad")
-        self.root.geometry(self.settings.get("window_geometry", "980x660"))
-        self.root.minsize(640, 400)
+        self._geom_save_job = None
+        saved_geom = self._sanitize_geometry(self.settings.get("window_geometry", "920x560"))
+        self.root.geometry(saved_geom)
+        self.root.minsize(640, 360)
         self.root.update_idletasks()
         self._enable_resizable_taskbar_window()
 
@@ -419,6 +421,57 @@ class AmelieNotepad:
             pass
         return {}
 
+    def _sanitize_geometry(self, geom_str):
+        default_w, default_h = 920, 560
+        try:
+            size_part = geom_str.split("+")[0]
+            w_s, h_s = size_part.lower().split("x", 1)
+            w = max(640, int(w_s))
+            h = max(360, int(h_s))
+        except Exception:
+            w, h = default_w, default_h
+
+        screen_w = max(800, self.root.winfo_screenwidth())
+        screen_h = max(600, self.root.winfo_screenheight())
+        max_w = int(screen_w * 0.92)
+        max_h = int(screen_h * 0.78)  # prevents overly tall startup windows
+        w = min(w, max_w)
+        h = min(h, max_h)
+
+        parts = geom_str.split("+")
+        if len(parts) >= 3:
+            try:
+                x = max(0, min(int(parts[1]), screen_w - 200))
+                y = max(0, min(int(parts[2]), screen_h - 120))
+                return f"{w}x{h}+{x}+{y}"
+            except Exception:
+                pass
+        return f"{w}x{h}"
+
+    def _schedule_geometry_save(self, event=None):
+        if event is not None and event.widget is not self.root:
+            return
+        if self.root.state() == "iconic":
+            return
+        if self._geom_save_job is not None:
+            try:
+                self.root.after_cancel(self._geom_save_job)
+            except Exception:
+                pass
+        self._geom_save_job = self.root.after(250, self._flush_geometry_save)
+
+    def _flush_geometry_save(self):
+        self._geom_save_job = None
+        try:
+            if self.root.state() == "iconic":
+                return
+            geom = self.root.geometry()
+            if geom and "x" in geom:
+                self.settings["window_geometry"] = self._sanitize_geometry(geom)
+                self._save_settings()
+        except Exception:
+            pass
+
     def _save_settings(self):
         try:
             data = {
@@ -427,7 +480,7 @@ class AmelieNotepad:
                 "always_on_top": self.always_on_top,
                 "bear_toggle_on": self.bear_toggle_on,
                 "bear_img_mode": self.bear_img_mode,
-                "window_geometry": self.settings.get("window_geometry", "980x660"),
+                "window_geometry": self._sanitize_geometry(self.settings.get("window_geometry", "920x560")),
             }
             with open(self.settings_path, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)
@@ -1030,9 +1083,11 @@ class AmelieNotepad:
 
         self.search_bar.configure(bg=s["bg_panel"])
         self.search_border.configure(bg=s["border"])
-        self.search_lbl.configure(bg=s["bg_panel"], fg=s["accent"], font=self.ui_font_bold)
-        self.search_entry.configure(bg=s["bg_input"], fg=s["text_fg"], insertbackground=s["accent"], selectbackground=s["highlight_bg"], selectforeground=s["highlight_fg"], font=self.ui_font)
-        self.search_count_lbl.configure(bg=s["bg_panel"], fg=s["muted_fg"], font=self.ui_font)
+        search_font = (self.ui_font[0], 11)
+        search_bold = (self.ui_font[0], 11, "bold")
+        self.search_lbl.configure(bg=s["bg_panel"], fg=s["accent"], font=search_bold)
+        self.search_entry.configure(bg=s["bg_input"], fg=s["title_fg"], insertbackground=s["accent"], selectbackground=s["highlight_bg"], selectforeground=s["highlight_fg"], font=search_font)
+        self.search_count_lbl.configure(bg=s["bg_panel"], fg=s["title_fg"], font=search_bold)
         self.search_pills_frame.configure(bg=s["bg_panel"])
 
         self.goto_bar.configure(bg=s["bg_panel"])
@@ -1154,6 +1209,7 @@ class AmelieNotepad:
         self.root.bind("<F2>", lambda e: (self.toggle_current_line_marker(), "break")[1])
         self.root.bind("<F3>", lambda e: (self.jump_next_marker(), "break")[1])
         self.root.bind("<F5>", lambda e: (self.go_to_line_start(), "break")[1])
+        self.root.bind("<Configure>", self._schedule_geometry_save)
         self.root.bind("<FocusOut>", self._on_root_focus_out)
         self.root.bind("<FocusIn>", self._on_root_focus_in)
 
@@ -1645,6 +1701,55 @@ class AmelieNotepad:
         self._update_cursor_status()
         return "break"
 
+    def _step_protected_highlight(self, direction):
+        active_range = self.protected_range
+        if not active_range:
+            tag_ranges = self.text.tag_ranges("protected_hl")
+            if len(tag_ranges) >= 2:
+                active_range = (str(tag_ranges[0]), str(tag_ranges[1]))
+        if not active_range:
+            return False
+
+        start, end = active_range
+        insert_idx = self.text.index("insert")
+        expand_end = not (self.text.compare(insert_idx, "==", start) and not self.text.compare(start, "==", end))
+
+        if direction == "right":
+            new_end = self.text.index(f"{end}+1c")
+            if self.text.compare(insert_idx, "==", start):
+                new_start = self.text.index(f"{start}+1c")
+                if self.text.compare(new_start, ">=", end):
+                    self._clear_protected_highlight()
+                    self.text.mark_set("insert", end)
+                    return True
+                self._apply_protected_range(new_start, end)
+                self.text.mark_set("insert", new_start)
+                return True
+            if self.text.compare(new_end, "==", "end"):
+                return True
+            self._apply_protected_range(start, new_end)
+            self.text.mark_set("insert", new_end)
+            return True
+
+        if direction == "left":
+            if self.text.compare(insert_idx, "==", start):
+                if self.text.compare(start, "<=", "1.0"):
+                    return True
+                new_start = self.text.index(f"{start}-1c")
+                self._apply_protected_range(new_start, end)
+                self.text.mark_set("insert", new_start)
+                return True
+            new_end = self.text.index(f"{end}-1c")
+            if self.text.compare(new_end, "<=", start):
+                self._clear_protected_highlight()
+                self.text.mark_set("insert", start)
+                return True
+            self._apply_protected_range(start, new_end)
+            self.text.mark_set("insert", new_end)
+            return True
+
+        return False
+
     def _on_text_key_press(self, event):
         if event.keysym.lower() == "v" and (event.state & 0x4 or event.state & 0x20000):
             res = self._paste_replace_protected(event)
@@ -1659,9 +1764,14 @@ class AmelieNotepad:
         if active_range:
             if event.keysym in ("Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R", "Caps_Lock", "Escape"):
                 return
+            if event.keysym in ("Left", "Right") and not (event.state & 0x1):
+                if self._step_protected_highlight("left" if event.keysym == "Left" else "right"):
+                    self._update_cursor_status()
+                    return "break"
             if event.keysym in ("Up", "Down", "Left", "Right", "Home", "End", "Prior", "Next"):
                 self._clear_protected_highlight()
                 return
+
             start, end = active_range
             if self.text.compare(start, "==", end):
                 self._clear_protected_highlight()
@@ -1697,7 +1807,6 @@ class AmelieNotepad:
                 self._on_content_changed()
                 self._update_cursor_status()
                 return "break"
-
     def _on_text_key_release(self, _event=None):
         self._on_content_changed()
         self._update_cursor_status()
@@ -2022,9 +2131,16 @@ class AmelieNotepad:
             return
         count = len(self.search_matches)
         suffix = "+" if capped or count >= max_matches else ""
+        is_multi = count > 1 or bool(suffix)
         self.search_count_lbl.config(
             text=f"{count}{suffix} match" if count == 1 and not suffix else f"{count}{suffix} matches"
         )
+        if is_multi:
+            self.text.tag_configure("search_hit", background="#ff2a85", foreground="#ffffff")
+            self.text.tag_configure("search_active", background="#00f5d4", foreground="#050811")
+        else:
+            self.text.tag_configure("search_hit", background=s["highlight_bg"], foreground=s["highlight_fg"])
+            self.text.tag_configure("search_active", background=s["highlight_bg"], foreground=s["highlight_fg"])
         for r in seen_rows[:14]:
             pill = tk.Button(
                 self.search_pills_frame, text=f"L{r}", bg=s["bg_input"], fg=s["accent"],
@@ -2042,11 +2158,15 @@ class AmelieNotepad:
         self.text.tag_remove("search_active", "1.0", tk.END)
         if 0 <= self.current_match_idx < len(self.search_matches):
             pos, end_pos = self.search_matches[self.current_match_idx]
-            self.text.tag_add("search_active", pos, end_pos)
-            self.text.tag_raise("search_active")
             self.text.see(pos)
-            self._apply_protected_range(pos, end_pos)
             self.text.mark_set("insert", end_pos)
+            if len(self.search_matches) == 1:
+                self.text.tag_remove("search_hit", "1.0", tk.END)
+                self._apply_protected_range(pos, end_pos)
+            else:
+                self._clear_protected_highlight()
+                self.text.tag_add("search_active", pos, end_pos)
+                self.text.tag_raise("search_active")
             self._redraw_gutter()
 
     def next_match(self):
