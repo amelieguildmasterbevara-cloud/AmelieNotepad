@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import json
 import glob
@@ -436,7 +437,11 @@ class AmelieNotepad:
             self.opacity = default_alpha
         self.always_on_top = bool(self.settings.get("always_on_top", True))
         self.bear_toggle_on = bool(self.settings.get("bear_toggle_on", False))
-        self.bear_img_mode = self.settings.get("bear_img_mode", "icon")  # "icon" or "bg"
+        self.bear_img_mode = self.settings.get("bear_img_mode", "icon")  # "icon", "bear_gif", "bear2_img", "bear2_gif", "bg", "eye"
+        self._bear_gif_frames = []
+        self._bear_gif_delays = []
+        self._bear_gif_index = 0
+        self._bear_gif_job = None
 
         self.current_file = None
         self.saved_lines = []
@@ -2198,28 +2203,110 @@ class AmelieNotepad:
             self.gutter.create_text(48, y + h // 2, text=str(line_num), anchor="e", fill=s["accent"] if is_marked else s["muted_fg"], font=self.gutter_font)
         self._refresh_marker_tags()
 
-    def _load_bear_image(self):
-        if self.bear_img_mode == "eye":
-            filenames = ["Eye.png", "Eye.jpg", "Eye.jpeg"]
-            target_size = 140
-        elif self.bear_img_mode == "bg":
-            filenames = ["Background.png"]
-            target_size = 160
-        else:
-            filenames = ["Bear.jpeg", "Bear.jpg", "AmelieNotepad.png"]
-            target_size = 140
-        path = None
+    def _stop_bear_gif(self):
+        if self._bear_gif_job is not None:
+            try:
+                self.root.after_cancel(self._bear_gif_job)
+            except Exception:
+                pass
+            self._bear_gif_job = None
+        self._bear_gif_frames = []
+        self._bear_gif_delays = []
+        self._bear_gif_index = 0
+
+    def _find_asset(self, filenames):
         for filename in filenames:
             candidates = [
                 os.path.join(self.res_dir, filename),
                 os.path.join(self.app_dir, filename),
                 os.path.join(self.app_dir, "dist", filename),
             ]
-            path = next((p for p in candidates if os.path.isfile(p)), None)
-            if path:
+            found = next((p for p in candidates if os.path.isfile(p)), None)
+            if found:
+                return found
+        return None
+
+    def _load_gif_frames(self, path, target_size):
+        frames = []
+        delays = []
+        if HAS_PIL:
+            try:
+                with Image.open(path) as im:
+                    n_frames = getattr(im, "n_frames", 1)
+                    for i in range(n_frames):
+                        im.seek(i)
+                        frame = im.convert("RGBA").copy()
+                        frame.thumbnail((target_size, target_size), Image.Resampling.LANCZOS)
+                        frames.append(ImageTk.PhotoImage(frame))
+                        delays.append(max(20, int(im.info.get("duration", 90))))
+                return frames, delays
+            except Exception:
+                frames = []
+                delays = []
+
+        idx = 0
+        while True:
+            try:
+                photo = tk.PhotoImage(file=path, format=f"gif -index {idx}")
+            except tk.TclError:
                 break
+            factor = max(1, photo.width() // target_size)
+            if factor > 1:
+                photo = photo.subsample(factor, factor)
+            frames.append(photo)
+            delays.append(90)
+            idx += 1
+        return frames, delays
+
+    def _tick_bear_gif(self):
+        self._bear_gif_job = None
+        if not self._bear_gif_frames or not self.bear_toggle_on:
+            return
+        self._bear_gif_index = (self._bear_gif_index + 1) % len(self._bear_gif_frames)
+        try:
+            self.floating_bear.configure(image=self._bear_gif_frames[self._bear_gif_index], text="")
+        except Exception:
+            return
+        delay = self._bear_gif_delays[self._bear_gif_index] if self._bear_gif_delays else 90
+        self._bear_gif_job = self.root.after(delay, self._tick_bear_gif)
+
+    def _load_bear_image(self):
+        self._stop_bear_gif()
+        mode = self.bear_img_mode
+        if mode == "eye":
+            filenames = ["Eye.png", "Eye.jpg", "Eye.jpeg"]
+            target_size = 140
+        elif mode == "bg":
+            filenames = ["Background.png", "Background.jpg", "Background.jpeg"]
+            target_size = 180
+        elif mode == "bear_gif":
+            filenames = ["Bear.gif"]
+            target_size = 180
+        elif mode == "bear2_img":
+            filenames = ["Bear 2.jpeg", "Bear2.jpeg", "Bear 2.jpg", "Bear2.jpg"]
+            target_size = 180
+        elif mode == "bear2_gif":
+            filenames = ["Bear2.gif", "Bear 2.gif"]
+            target_size = 180
+        else:
+            filenames = ["Bear.jpeg", "Bear.jpg", "AmelieNotepad.png"]
+            target_size = 180
+
+        path = self._find_asset(filenames)
         if not path:
             return None
+
+        if path.lower().endswith(".gif"):
+            frames, delays = self._load_gif_frames(path, target_size)
+            if frames:
+                self._bear_gif_frames = frames
+                self._bear_gif_delays = delays
+                self._bear_gif_index = 0
+                if len(frames) > 1:
+                    self._bear_gif_job = self.root.after(delays[0], self._tick_bear_gif)
+                return frames[0]
+            return None
+
         try:
             if HAS_PIL:
                 img = Image.open(path).convert("RGBA")
@@ -2254,7 +2341,7 @@ class AmelieNotepad:
         self._save_settings()
 
     def cycle_bear_image(self):
-        order = ("icon", "bg", "eye")
+        order = ("icon", "bear_gif", "bear2_img", "bear2_gif", "bg", "eye")
         try:
             idx = (order.index(self.bear_img_mode) + 1) % len(order)
         except ValueError:
@@ -2264,6 +2351,9 @@ class AmelieNotepad:
     def _show_bear_menu(self):
         menu = tk.Menu(self.root, tearoff=0)
         menu.add_command(label="Bear (Bear.jpeg)", command=lambda: self.set_bear_image_mode("icon"))
+        menu.add_command(label="Bear GIF (Bear.gif)", command=lambda: self.set_bear_image_mode("bear_gif"))
+        menu.add_command(label="Bear 2 (Bear 2.jpeg)", command=lambda: self.set_bear_image_mode("bear2_img"))
+        menu.add_command(label="Bear 2 GIF (Bear2.gif)", command=lambda: self.set_bear_image_mode("bear2_gif"))
         menu.add_command(label="Background", command=lambda: self.set_bear_image_mode("bg"))
         menu.add_command(label="Eye (Eye.png)", command=lambda: self.set_bear_image_mode("eye"))
         menu.add_separator()
@@ -2283,10 +2373,10 @@ class AmelieNotepad:
         self.bear_toggle_on = not self.bear_toggle_on
         if self.bear_toggle_on:
             self.bear_toggle_btn.configure(text="Bear: ON")
-            self.floating_bear.place(relx=1.0, x=-34, y=10, anchor="ne")
-            self.floating_bear.lift()
+            self.set_bear_image_mode(self.bear_img_mode)
         else:
             self.bear_toggle_btn.configure(text="Bear: OFF")
+            self._stop_bear_gif()
             self.floating_bear.place_forget()
         self._save_settings()
 
@@ -2507,6 +2597,66 @@ class AmelieNotepad:
         return "break"
     
 
+    def _find_allaround_matches(self, query, max_matches=2000, time_budget_sec=0.08):
+        raw = self.text.get("1.0", "end-1c")
+        if not raw or not query:
+            return [], False
+
+        norm_chars = []
+        index_map = []
+        line = 1
+        col = 0
+        in_ws = False
+
+        for ch in raw:
+            if ch.isspace():
+                if not in_ws:
+                    norm_chars.append(" ")
+                    index_map.append(f"{line}.{col}")
+                    in_ws = True
+            else:
+                norm_chars.append(ch)
+                index_map.append(f"{line}.{col}")
+                in_ws = False
+
+            if ch == "\n":
+                line += 1
+                col = 0
+            else:
+                col += 1
+
+        norm_text = "".join(norm_chars)
+        norm_query = re.sub(r"\s+", " ", query).strip()
+        if not norm_query:
+            return [], False
+
+        pattern = re.compile(re.escape(norm_query), re.IGNORECASE)
+        matches = []
+        deadline = time.monotonic() + time_budget_sec
+        capped = False
+        end_clamp = self.text.index("end-1c")
+
+        for i, m in enumerate(pattern.finditer(norm_text)):
+            if (i & 63) == 0 and time.monotonic() > deadline:
+                capped = True
+                break
+            start_i, end_i = m.start(), m.end()
+            if start_i >= len(index_map):
+                break
+            start_tk = index_map[start_i]
+            if end_i < len(index_map):
+                end_tk = index_map[end_i]
+            else:
+                end_tk = end_clamp
+            if self.text.compare(start_tk, ">=", end_tk):
+                end_tk = end_clamp
+            matches.append((start_tk, end_tk))
+            if len(matches) >= max_matches:
+                capped = True
+                break
+
+        return matches, capped
+
     def _schedule_search_update(self, delay_ms=140):
         if getattr(self, "_search_debounce_job", None) is not None:
             try:
@@ -2537,25 +2687,19 @@ class AmelieNotepad:
             return
         if self.protected_range:
             self._clear_protected_highlight()
-        start_pos = "1.0"
-        seen_rows = []
         max_matches = 2000
-        deadline = time.monotonic() + 0.08
         capped = False
-        while len(self.search_matches) < max_matches:
-            if (len(self.search_matches) & 63) == 0 and time.monotonic() > deadline:
-                capped = True
-                break
-            pos = self.text.search(query, start_pos, stopindex=tk.END, nocase=True)
-            if not pos:
-                break
-            end_pos = f"{pos}+{len(query)}c"
+        self.search_matches, capped = self._find_allaround_matches(
+            query, max_matches=max_matches, time_budget_sec=0.08
+        )
+        for pos, end_pos in self.search_matches:
             self.text.tag_add("search_hit", pos, end_pos)
-            self.search_matches.append((pos, end_pos))
+
+        seen_rows = []
+        for pos, _ in self.search_matches:
             row_num = int(pos.split(".")[0])
             if row_num not in seen_rows:
                 seen_rows.append(row_num)
-            start_pos = end_pos
         if gen != self._search_gen:
             return
         count = len(self.search_matches)
@@ -2798,6 +2942,7 @@ class AmelieNotepad:
                 self.root.after_cancel(self._topmost_guard_job)
             except Exception:
                 pass
+        self._stop_bear_gif()
         if self.current_file and self._has_unsaved_changes():
             self._create_backup("presave")
             self.save_file(silent=True)
