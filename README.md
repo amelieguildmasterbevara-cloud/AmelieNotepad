@@ -15,20 +15,13 @@ An ultra-lightweight (~30 MB RAM) custom code and text editor CTRL-C and CTRL-V 
 * **Restore to Opened Version (`Ctrl + R`):** Put the file back exactly as it was when you opened it, with a confirmation first. `Ctrl + Z` brings your edits back if you restore by mistake.
 * **Single-Instance Window, Auto-Save & File-Switch Protection:** Opening another file from Windows Explorer forwards it into your existing window instead of spawning duplicate windows. If the window is minimized or in the background, it is restored and brought to the front with focus. If your current file has unsaved edits, it automatically saves and creates a backup before switching. Saves on exit.
 * **Bear:** Toggleable bear that does nothing but lets you simulate having clicked the highlights.
+* **Fast Line Navigation (`F1` / `F2`):** Escape highlights/bars straight to column `0` of the current line with `F1`, or jump to column `0` of the next line (creating a new trailing line at EOF or after Select All) with `F2`.
 
-## Keyboard Shortcuts
+## Amelie Notepads Special Commands.
 
 | Shortcut | Action |
 | :--- | :--- |
 | **`Del`** | Delete |
-| **`Ctrl + A`** / **`Alt + A`** | Select & lock entire file |
-| **`Ctrl + C`** / **`Ctrl + V`** | Copy or paste-replace locked selection |
-| **`Ctrl + S`** | Save file (with pre-save backup) |
-| **`Ctrl + O`** | Open file |
-| **`Ctrl + R`** | Restore file to how it was when opened |
-| **`Ctrl + F`** | Toggle Search & clickable row pills |
-| **`Ctrl + G`** | Toggle Go-To Line bar |
-| **`Ctrl + T`** | Toggle always-on-top pin |
 | **`F1`** | Clear highlight/bars and jump to start of current line |
 | **`F2`** | Jump to start of next line (creates new line at EOF or after Select All) |
 | **`Esc`** | Close Search / Go-To bar, or clear active highlight |
@@ -40,3 +33,5 @@ An ultra-lightweight (~30 MB RAM) custom code and text editor CTRL-C and CTRL-V 
 ```bash
 pip install pyinstaller
 python -m PyInstaller --noconsole --clean --onefile --icon="AmelieNotepad.ico" --add-data "AmelieNotepad.png;." --add-data "Background.png;." --add-data "Bear.jpeg;." --add-data "Eye.png;." --name "AmelieNotepad" AmelieNotepad.py
+
+Note: You can add in Bear2.jpeg or Bear2.gif any image or gif you wish.
