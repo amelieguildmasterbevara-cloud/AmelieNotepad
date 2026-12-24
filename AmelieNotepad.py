@@ -486,7 +486,7 @@ class AmelieNotepad:
         self._geom_save_job = None
         saved_geom = self._sanitize_geometry(self.settings.get("window_geometry", "920x560"))
         self.root.geometry(saved_geom)
-        self.root.minsize(640, 360)
+        self.root.minsize(350, 360)
         self.root.update_idletasks()
         self._enable_resizable_taskbar_window()
 
@@ -524,7 +524,7 @@ class AmelieNotepad:
         try:
             size_part = geom_str.split("+")[0]
             w_s, h_s = size_part.lower().split("x", 1)
-            w = max(640, int(w_s))
+            w = max(350, int(w_s))
             h = max(360, int(h_s))
         except Exception:
             w, h = default_w, default_h
@@ -601,24 +601,69 @@ class AmelieNotepad:
         return ("Consolas", *rest)
 
     def _apply_window_icons(self):
-        png_path = os.path.join(self.res_dir, "AmelieNotepad.png")
-        if not os.path.isfile(png_path):
-            png_path = os.path.join(self.app_dir, "AmelieNotepad.png")
+        png_candidates = [
+            os.path.join(self.res_dir, "AmelieNotepad.png"),
+            os.path.join(self.app_dir, "AmelieNotepad.png"),
+            os.path.join(self.app_dir, "dist", "AmelieNotepad.png"),
+        ]
+        png_path = next((p for p in png_candidates if os.path.isfile(p)), None)
+
+        ico_candidates = [
+            os.path.join(self.res_dir, "AmelieNotepad.ico"),
+            os.path.join(self.app_dir, "AmelieNotepad.ico"),
+            os.path.join(self.app_dir, "dist", "AmelieNotepad.ico"),
+        ]
+        ico_path = next((p for p in ico_candidates if os.path.isfile(p)), None)
 
         self._status_icon = None
+        self._title_logo_icon = None
         self._bear_btn_icon = None
-        if os.path.isfile(png_path):
+        self._taskbar_icon_img = None
+
+        if png_path:
             try:
                 full_img = tk.PhotoImage(file=png_path)
                 self._full_icon_img = full_img
-                factor = max(1, full_img.width() // 16)
-                self._status_icon = full_img.subsample(factor, factor)
+                self._taskbar_icon_img = full_img
+                self.root.iconphoto(True, full_img)
+
+                status_factor = max(1, full_img.width() // 16)
+                self._status_icon = full_img.subsample(status_factor, status_factor)
+
+                logo_factor = max(1, full_img.width() // 20)
+                self._title_logo_icon = full_img.subsample(logo_factor, logo_factor)
+
                 loaded = self._load_bear_image()
                 if loaded is not None:
                     self._bear_btn_icon = loaded
                 else:
                     btn_factor = max(1, full_img.width() // 96)
                     self._bear_btn_icon = full_img.subsample(btn_factor, btn_factor)
+            except Exception:
+                pass
+
+        if ico_path and sys.platform == "win32":
+            try:
+                self.root.iconbitmap(default=ico_path)
+            except Exception:
+                pass
+            try:
+                import ctypes
+                user32 = ctypes.windll.user32
+                hwnd = self._get_top_hwnd()
+                IMAGE_ICON = 1
+                LR_LOADFROMFILE = 0x00000010
+                WM_SETICON = 0x0080
+                ICON_SMALL = 0
+                ICON_BIG = 1
+                hicon_sm = user32.LoadImageW(0, ico_path, IMAGE_ICON, 16, 16, LR_LOADFROMFILE)
+                hicon_bg = user32.LoadImageW(0, ico_path, IMAGE_ICON, 32, 32, LR_LOADFROMFILE)
+                if hicon_sm:
+                    self._hicon_sm = hicon_sm
+                    user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, hicon_sm)
+                if hicon_bg:
+                    self._hicon_bg = hicon_bg
+                    user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, hicon_bg)
             except Exception:
                 pass
 
@@ -634,12 +679,39 @@ class AmelieNotepad:
     def _build_ui(self):
         s = self.skin
 
+        edge_cfg = {"bg": s["border"], "bd": 0, "highlightthickness": 0}
+        self._edge_bars = {
+            "n": tk.Frame(self.root, height=2, cursor="sb_v_double_arrow", **edge_cfg),
+            "s": tk.Frame(self.root, height=2, cursor="sb_v_double_arrow", **edge_cfg),
+            "w": tk.Frame(self.root, width=2, cursor="sb_h_double_arrow", **edge_cfg),
+            "e": tk.Frame(self.root, width=2, cursor="sb_h_double_arrow", **edge_cfg),
+        }
+        self._edge_bars["n"].pack(side=tk.TOP, fill=tk.X)
+        self._edge_bars["s"].pack(side=tk.BOTTOM, fill=tk.X)
+        self._edge_bars["w"].pack(side=tk.LEFT, fill=tk.Y)
+        self._edge_bars["e"].pack(side=tk.RIGHT, fill=tk.Y)
+
+        for edge, bar in self._edge_bars.items():
+            bar.bind("<ButtonPress-1>", lambda e, k=edge: self._begin_edge_resize(k, e))
+            bar.bind("<B1-Motion>", self._drag_edge_resize)
+            bar.bind("<ButtonRelease-1>", self._end_edge_resize)
+
         self.outer_frame = tk.Frame(self.root, bg=s["border"], bd=0, highlightthickness=0)
-        self.outer_frame.pack(fill=tk.BOTH, expand=True, padx=s["frame_thickness"], pady=s["frame_thickness"])
+        self.outer_frame.pack(fill=tk.BOTH, expand=True, padx=0, pady=0)
 
         self.title_bar = tk.Frame(self.outer_frame, bg=s["bg_panel"], height=30)
         self.title_bar.pack(side=tk.TOP, fill=tk.X)
         self.title_bar.pack_propagate(False)
+
+        self.title_logo_lbl = None
+        if getattr(self, "_title_logo_icon", None):
+            self.title_logo_lbl = tk.Label(
+                self.title_bar,
+                image=self._title_logo_icon,
+                bg=s["bg_panel"],
+                cursor="fleur",
+            )
+            self.title_logo_lbl.pack(side=tk.LEFT, padx=(10, 0))
 
         self.title_lbl = tk.Label(
             self.title_bar,
@@ -649,7 +721,7 @@ class AmelieNotepad:
             font=s["ui_font_bold"],
             cursor="fleur",
         )
-        self.title_lbl.pack(side=tk.LEFT, padx=10)
+        self.title_lbl.pack(side=tk.LEFT, padx=(6, 10))
 
         win_btn_style = {
             "bg": s["bg_panel"],
@@ -698,9 +770,6 @@ class AmelieNotepad:
 
         self.pin_btn = tk.Button(self.top_bar, text="Pin: ON", command=self.toggle_topmost, **btn_style)
         self.pin_btn.pack(side=tk.LEFT, padx=2)
-
-        self.skin_btn = tk.Button(self.top_bar, text="Skin: Amelie Cyan", command=self._show_skin_menu, **btn_style)
-        self.skin_btn.pack(side=tk.LEFT, padx=2)
 
         self.opacity_btn = tk.Button(
             self.top_bar,
@@ -788,8 +857,21 @@ class AmelieNotepad:
         self.status_left = tk.Label(self.status_bar, text="AmelieNotepad", bg=s["bg_panel"], fg=s["accent"], font=s["ui_font_bold"])
         self.status_left.pack(side=tk.LEFT, padx=(2, 8))
 
-        self.status_mid = tk.Label(self.status_bar, text="F2: Mark | F3: Next Mark | F5: Start of Line | Esc: Clear", bg=s["bg_panel"], fg=s["muted_fg"], font=s["ui_font"])
-        self.status_mid.pack(side=tk.LEFT, padx=6)
+        self.skin_btn = tk.Button(
+            self.status_bar,
+            text=f"Skin: {s['label']}",
+            command=self._show_skin_menu,
+            bg=s["bg_panel"],
+            fg=s["text_fg"],
+            activebackground=s["bg_input"],
+            activeforeground=s["accent"],
+            bd=0,
+            padx=8,
+            pady=1,
+            font=s["ui_font"],
+            cursor="hand2",
+        )
+        self.skin_btn.pack(side=tk.LEFT, padx=6)
 
         self.status_right = tk.Label(self.status_bar, text="Ln 1, Col 1 | UTF-8", bg=s["bg_panel"], fg=s["text_fg"], font=s["ui_font"])
         self.status_right.pack(side=tk.RIGHT, padx=10)
@@ -918,6 +1000,48 @@ class AmelieNotepad:
             CallWindowProc.argtypes = [LRESULT, ctypes.c_void_p, ctypes.c_uint, WPARAM, LPARAM]
             CallWindowProc.restype = LRESULT
 
+            WM_NCHITTEST = 0x0084
+            HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT = 10, 11, 12, 13, 14
+            HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT = 15, 16, 17
+            BORDER_MARGIN = 13
+
+            class RECT(ctypes.Structure):
+                _fields_ = [
+                    ("left", ctypes.c_long),
+                    ("top", ctypes.c_long),
+                    ("right", ctypes.c_long),
+                    ("bottom", ctypes.c_long),
+                ]
+
+            def _hit_test_border(h, lp):
+                rect = RECT()
+                if not user32.GetWindowRect(h, ctypes.byref(rect)):
+                    return None
+                val = int(ctypes.c_longlong(lp).value) if is_64 else int(ctypes.c_long(lp).value)
+                x = ctypes.c_short(val & 0xFFFF).value
+                y = ctypes.c_short((val >> 16) & 0xFFFF).value
+                on_left = rect.left <= x < rect.left + BORDER_MARGIN
+                on_right = rect.right - BORDER_MARGIN <= x < rect.right
+                on_top = rect.top <= y < rect.top + BORDER_MARGIN
+                on_bottom = rect.bottom - BORDER_MARGIN <= y < rect.bottom
+                if on_top and on_left:
+                    return HTTOPLEFT
+                if on_top and on_right:
+                    return HTTOPRIGHT
+                if on_bottom and on_left:
+                    return HTBOTTOMLEFT
+                if on_bottom and on_right:
+                    return HTBOTTOMRIGHT
+                if on_left:
+                    return HTLEFT
+                if on_right:
+                    return HTRIGHT
+                if on_top:
+                    return HTTOP
+                if on_bottom:
+                    return HTBOTTOM
+                return None
+
             def _borderless_wndproc(h, msg, wparam, lparam):
                 prev = self._prev_wndproc
                 if not prev:
@@ -927,6 +1051,10 @@ class AmelieNotepad:
                     return CallWindowProc(prev, h, msg, 1, -1)
                 if msg == WM_NCCALCSIZE and wparam:
                     return 0
+                if msg == WM_NCHITTEST and self.root.state() != "iconic":
+                    hit = _hit_test_border(h, lparam)
+                    if hit is not None:
+                        return hit
                 return CallWindowProc(prev, h, msg, wparam, lparam)
 
             self._wndproc_ref = WNDPROC(_borderless_wndproc)
@@ -1131,8 +1259,10 @@ class AmelieNotepad:
         self._win_drag_origin = None
         self._drag_target = None
         try:
-            self.settings["window_geometry"] = self.root.geometry()
-            self._save_settings()
+            geom = self.root.geometry()
+            if geom and "x" in geom:
+                self.settings["window_geometry"] = self._sanitize_geometry(geom)
+                self._save_settings()
         except Exception:
             pass
         return "break"
@@ -1144,12 +1274,96 @@ class AmelieNotepad:
         if not self._resize_origin:
             return
         sx, sy, sw, sh = self._resize_origin
-        self.root.geometry(f"{max(640, sw + (event.x_root - sx))}x{max(400, sh + (event.y_root - sy))}")
+        w = max(350, int(sw + (event.x_root - sx)))
+        h = max(360, int(sh + (event.y_root - sy)))
+        self.root.geometry(f"{w}x{h}")
 
     def _stop_window_resize(self, _event=None):
         self._resize_origin = None
-        self.settings["window_geometry"] = self.root.geometry()
-        self._save_settings()
+        try:
+            geom = self.root.geometry()
+            if geom and "x" in geom:
+                self.settings["window_geometry"] = self._sanitize_geometry(geom)
+                self._save_settings()
+        except Exception:
+            pass
+
+    def _begin_edge_resize(self, edge, event):
+        self._edge_resize = {
+            "edge": edge,
+            "start_x": event.x_root,
+            "start_y": event.y_root,
+            "x": self.root.winfo_x(),
+            "y": self.root.winfo_y(),
+            "w": self.root.winfo_width(),
+            "h": self.root.winfo_height(),
+        }
+        if self._bg_canvas_img is not None:
+            self.bg_canvas.itemconfigure(self._bg_canvas_img, state="hidden")
+        return "break"
+
+    def _drag_edge_resize(self, event):
+        state = getattr(self, "_edge_resize", None)
+        if not state:
+            return "break"
+        edge = state["edge"]
+        dx = event.x_root - state["start_x"]
+        dy = event.y_root - state["start_y"]
+        min_w, min_h = 350, 360
+
+        x, y, w, h = state["x"], state["y"], state["w"], state["h"]
+        if "e" in edge:
+            w = max(min_w, state["w"] + dx)
+        if "s" in edge:
+            h = max(min_h, state["h"] + dy)
+        if "w" in edge:
+            new_w = max(min_w, state["w"] - dx)
+            x = state["x"] + (state["w"] - new_w)
+            w = new_w
+        if "n" in edge:
+            new_h = max(min_h, state["h"] - dy)
+            y = state["y"] + (state["h"] - new_h)
+            h = new_h
+
+    def _drag_edge_resize(self, event):
+        state = getattr(self, "_edge_resize", None)
+        if not state:
+            return "break"
+        edge = state["edge"]
+        dx = int(event.x_root - state["start_x"])
+        dy = int(event.y_root - state["start_y"])
+        min_w, min_h = 350, 360
+
+        x, y, w, h = state["x"], state["y"], state["w"], state["h"]
+        if "e" in edge:
+            w = max(min_w, state["w"] + dx)
+        if "s" in edge:
+            h = max(min_h, state["h"] + dy)
+        if "w" in edge:
+            new_w = max(min_w, state["w"] - dx)
+            x = state["x"] + (state["w"] - new_w)
+            w = new_w
+        if "n" in edge:
+            new_h = max(min_h, state["h"] - dy)
+            y = state["y"] + (state["h"] - new_h)
+            h = new_h
+
+        if (w, h, x, y) != getattr(self, "_last_edge_rect", None):
+            self._last_edge_rect = (w, h, x, y)
+            self.root.geometry(f"{w}x{h}+{x}+{y}")
+        return "break"
+
+    def _end_edge_resize(self, _event=None):
+        if getattr(self, "_edge_resize", None) is not None:
+            self._edge_resize = None
+            geom = self.root.geometry()
+            if geom and "x" in geom:
+                self.settings["window_geometry"] = self._sanitize_geometry(geom)
+                self._save_settings()
+        if self._bg_canvas_img is not None:
+            self.bg_canvas.itemconfigure(self._bg_canvas_img, state="normal")
+        self._sync_bg_canvas()
+        return "break"
 
     def _apply_opacity(self, value, save=True):
         self.opacity = max(0.60, min(1.0, float(value)))
@@ -1186,7 +1400,10 @@ class AmelieNotepad:
         pad = s["frame_thickness"]
         self.root.configure(bg=s["border"])
         self.outer_frame.configure(bg=s["border"])
-        self.outer_frame.pack_configure(padx=pad, pady=pad)
+        self.outer_frame.pack_configure(padx=0, pady=0)
+        if hasattr(self, "_edge_bars"):
+            for bar in self._edge_bars.values():
+                bar.configure(bg=s["border"])
 
         self.title_bar.configure(bg=s["bg_panel"])
         self.title_lbl.configure(bg=s["bg_panel"], fg=s["accent"], font=self.ui_font_bold)
@@ -1237,7 +1454,6 @@ class AmelieNotepad:
         if self.status_icon_lbl:
             self.status_icon_lbl.configure(bg=s["bg_panel"])
         self.status_left.configure(bg=s["bg_panel"], fg=s["accent"], font=self.ui_font_bold)
-        self.status_mid.configure(bg=s["bg_panel"], fg=s["muted_fg"], font=self.ui_font)
         self.status_right.configure(bg=s["bg_panel"], fg=s["text_fg"], font=self.ui_font)
 
         self.bg_canvas.configure(bg=s["bg_main"])
@@ -1687,7 +1903,8 @@ class AmelieNotepad:
                 self.current_match_idx = -1
                 self._last_search_match = None
                 self._apply_protected_range(match_start, match_end)
-                self.text.mark_set("insert", match_end)
+                self.text.mark_set("insert", match_start)
+                self.root.after_idle(self._reapply_protected_highlight)
                 return "break"
 
         self._clear_protected_highlight()
@@ -1936,7 +2153,7 @@ class AmelieNotepad:
         try:
             ln, col = self.text.index("insert").split(".")
             sel_info = f" | Selected: {len(self.text.get(*self.protected_range))} chars" if self.protected_range else ""
-            self.status_right.config(text=f"Ln {ln}, Col {int(col)+1}{sel_info} | UTF-8")
+            self.status_right.config(text=f"Ln {ln}, Col {int(col)+1}{sel_info}")
         except Exception:
             pass
 
