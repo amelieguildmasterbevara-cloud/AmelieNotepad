@@ -29,9 +29,7 @@ An ultra-lightweight (~30 MB RAM) custom code and text editor CTRL-C and CTRL-V 
 | **`Right Arrow Key`** | Inverted |
 
 ## Building the Standalone `.exe` (Windows)
-
+Note: You can add in Bear2.jpeg or Bear2.gif any image or gif you wish.
 ```bash
 pip install pyinstaller
 python -m PyInstaller --noconsole --clean --onefile --icon="AmelieNotepad.ico" --add-data "AmelieNotepad.png;." --add-data "Background.png;." --add-data "Bear.jpeg;." --add-data "Eye.png;." --name "AmelieNotepad" AmelieNotepad.py
-
-Note: You can add in Bear2.jpeg or Bear2.gif any image or gif you wish.
