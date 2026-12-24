@@ -761,7 +761,6 @@ class AmelieNotepad:
         self.top_buttons = []
         for label, cmd, pad in [
             ("Open", self.open_file_dialog, (6, 2)),
-            ("Save As", self.save_as_file, 2),
             ("Restore (Ctrl+R)", self.restore_opened_version, 2),
         ]:
             b = tk.Button(self.top_bar, text=label, command=cmd, **btn_style)
@@ -873,7 +872,23 @@ class AmelieNotepad:
         )
         self.skin_btn.pack(side=tk.LEFT, padx=6)
 
-        self.status_right = tk.Label(self.status_bar, text="Ln 1, Col 1 | UTF-8", bg=s["bg_panel"], fg=s["text_fg"], font=s["ui_font"])
+        self.save_as_btn = tk.Button(
+            self.status_bar,
+            text="Save As",
+            command=self.save_as_file,
+            bg=s["bg_panel"],
+            fg=s["text_fg"],
+            activebackground=s["bg_input"],
+            activeforeground=s["accent"],
+            bd=0,
+            padx=8,
+            pady=1,
+            font=s["ui_font"],
+            cursor="hand2",
+        )
+        self.save_as_btn.pack(side=tk.LEFT, padx=2)
+
+        self.status_right = tk.Label(self.status_bar, text="", bg=s["bg_panel"], fg=s["text_fg"], font=s["ui_font"])
         self.status_right.pack(side=tk.RIGHT, padx=10)
 
         self.editor_container = tk.Frame(self.outer_frame, bg=s["bg_main"])
@@ -1425,7 +1440,7 @@ class AmelieNotepad:
             "activebackground": s["bg_input"], "activeforeground": s["accent"], "font": self.ui_font,
         }
         for b in self.top_buttons + [
-            self.bear_toggle_btn, self.skin_btn, self.opacity_btn,
+            self.bear_toggle_btn, self.skin_btn, self.save_as_btn, self.opacity_btn,
             self.search_prev_btn, self.search_next_btn, self.search_close_btn,
             self.goto_jump_btn, self.goto_close_btn,
         ]:
@@ -1561,9 +1576,9 @@ class AmelieNotepad:
         self.root.bind("<Alt-a>", self._select_all_protected)
         self.root.bind("<Control-c>", self._copy_protected_or_sel)
         self.root.bind("<Escape>", self._on_escape)
-        self.root.bind("<F2>", lambda e: (self.toggle_current_line_marker(), "break")[1])
-        self.root.bind("<F3>", lambda e: (self.jump_next_marker(), "break")[1])
-        self.root.bind("<F5>", lambda e: (self.go_to_line_start(), "break")[1])
+        self.root.bind("<F1>", lambda e: (self._f1_escape_line_start(), "break")[1])
+        self.text.bind("<F1>", lambda e: (self._f1_escape_line_start(), "break")[1])
+        self.text.bind("<F2>", lambda e: (self._f2_next_line_start(), "break")[1])
         self.root.bind("<Configure>", self._schedule_geometry_save)
         self.root.bind("<FocusOut>", self._on_root_focus_out)
         self.root.bind("<FocusIn>", self._on_root_focus_in)
@@ -1583,7 +1598,6 @@ class AmelieNotepad:
         self.text.bind("<Configure>", lambda e: self._redraw_gutter())
         self.text.bind("<MouseWheel>", lambda e: self.root.after_idle(self._redraw_gutter))
 
-        self.gutter.bind("<Button-1>", self._on_gutter_click)
 
         self.search_var.trace_add("write", lambda *_: self._schedule_search_update())
         self.root.bind("<Control-v>", self._on_root_paste)
@@ -2151,9 +2165,7 @@ class AmelieNotepad:
 
     def _update_cursor_status(self):
         try:
-            ln, col = self.text.index("insert").split(".")
-            sel_info = f" | Selected: {len(self.text.get(*self.protected_range))} chars" if self.protected_range else ""
-            self.status_right.config(text=f"Ln {ln}, Col {int(col)+1}{sel_info}")
+            self.status_right.config(text="")
         except Exception:
             pass
 
@@ -2317,33 +2329,62 @@ class AmelieNotepad:
     def _clear_last_search_match_on_range(self):
         self._last_search_match = None
 
-    def _on_gutter_click(self, event):
-        clicked_line = int(self.text.index(f"@0,{event.y}").split(".")[0])
-        self.marked_lines.symmetric_difference_update({clicked_line})
-        self._redraw_gutter()
-
-    def toggle_current_line_marker(self):
-        cur_line = int(self.text.index("insert").split(".")[0])
-        self.marked_lines.symmetric_difference_update({cur_line})
-        self._redraw_gutter()
-
-    def go_to_line_start(self):
+    def _f1_escape_line_start(self):
         idx = self.protected_range[0] if self.protected_range else self.text.index("insert")
         line = idx.split(".")[0]
-        self._clear_protected_highlight()
+        if self.search_bar.winfo_ismapped() or self.goto_bar.winfo_ismapped():
+            self.hide_search(restore_text_focus=False, clear_tags=False)
+            self.hide_goto(restore_text_focus=False)
+        self.protected_range = None
+        self.text.tag_remove("protected_hl", "1.0", tk.END)
+        self.text.tag_remove("protected_hl_blur", "1.0", tk.END)
+        self.text.tag_remove("sel", "1.0", tk.END)
         target = f"{line}.0"
         self.text.mark_set("insert", target)
         self.text.see(target)
+        self.text.focus_set()
         self._redraw_gutter()
         self._update_cursor_status()
+        return "break"
 
-    def jump_next_marker(self):
-        if not self.marked_lines:
-            return
-        cur_line = int(self.text.index("insert").split(".")[0])
-        sorted_marks = sorted(self.marked_lines)
-        next_marks = [m for m in sorted_marks if m > cur_line]
-        self.jump_to_line(next_marks[0] if next_marks else sorted_marks[0])
+    def _f2_next_line_start(self):
+        total_lines = int(self.text.index("end-1c").split(".")[0])
+        end_idx = self.text.index("end-1c")
+        all_selected = False
+        if self.protected_range:
+            p_start, p_end = self.protected_range
+            all_selected = (
+                self.text.compare(p_start, "<=", "1.0")
+                and self.text.compare(p_end, ">=", end_idx)
+            )
+
+        idx = self.protected_range[0] if self.protected_range else self.text.index("insert")
+        cur_line = int(idx.split(".")[0])
+        self._clear_protected_highlight()
+
+        if all_selected:
+            self.text.edit_separator()
+            if self.text.get("1.0", "end-1c") != "":
+                self.text.insert("end-1c", "\n")
+            self.text.edit_separator()
+            new_total = int(self.text.index("end-1c").split(".")[0])
+            target = f"{new_total}.0"
+            self._on_content_changed()
+        elif cur_line < total_lines:
+            target = f"{cur_line + 1}.0"
+        else:
+            self.text.edit_separator()
+            self.text.insert("end-1c", "\n")
+            self.text.edit_separator()
+            target = f"{cur_line + 1}.0"
+            self._on_content_changed()
+
+        self.text.mark_set("insert", target)
+        self.text.see(target)
+        self.text.focus_set()
+        self._redraw_gutter()
+        self._update_cursor_status()
+        return "break"
 
     def _refresh_marker_tags(self):
         self.text.tag_remove("marked_line", "1.0", tk.END)
@@ -2731,7 +2772,7 @@ class AmelieNotepad:
             if not silent:
                 s = self.skin
                 self.top_hint.config(text="Saved & backed up ✓", fg=s["status_ok_fg"])
-                self.root.after(2200, lambda: self.top_hint.config(text="Ready | Ctrl+T: Pin", fg=self.skin["muted_fg"]))
+                self.root.after(2200, lambda: self.top_hint.config(text="", fg=self.skin["muted_fg"]))
         except Exception as exc:
             if not silent:
                 messagebox.showerror("Save Error", f"Could not save file:\n{exc}")
