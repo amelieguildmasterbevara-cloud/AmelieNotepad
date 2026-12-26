@@ -472,10 +472,14 @@ class AmelieNotepad:
         if initial_file and os.path.isfile(initial_file):
             self.load_file(initial_file, skip_switch_save=True)
         else:
-            self._set_saved_snapshot()
-            self._update_title()
-            self._redraw_gutter()
-            self._update_cursor_status()
+            readme_path = self._find_asset(["README.md", "readme.md"])
+            if readme_path and not getattr(self, "_skip_startup_readme", False):
+                self.load_file(readme_path, skip_switch_save=True)
+            else:
+                self._set_saved_snapshot()
+                self._update_title()
+                self._redraw_gutter()
+                self._update_cursor_status()
 
     @property
     def skin(self):
