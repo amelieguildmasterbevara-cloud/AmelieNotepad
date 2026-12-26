@@ -395,7 +395,7 @@ class AmelieNotepad:
         self.root = root
         self.app_dir = get_app_dir()
         self.res_dir = get_resource_dir()
-        self.backup_dir = r"C:\Program Files (x86)\!AmelieNotepad\Backups"
+        self.backup_dir = os.path.join(self.app_dir, "Backups")
         self.settings_path = os.path.join(self.app_dir, "AmelieNotepad_settings.json")
         os.makedirs(self.backup_dir, exist_ok=True)
 
