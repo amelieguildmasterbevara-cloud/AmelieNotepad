@@ -412,6 +412,21 @@ class AmelieNotepad:
         self.bear_toggle_on = bool(self.settings.get("bear_toggle_on", False))
         self.bear_img_mode = self.settings.get("bear_img_mode", "bear_gif")  # "bear_gif", "eye"
         self.shell_mode = bool(self.settings.get("shell_mode", False))
+        self.locked_files = {
+            os.path.abspath(p)
+            for p in self.settings.get("locked_files", [])
+            if isinstance(p, str) and p
+        }
+        raw_markers = self.settings.get("locked_markers", {})
+        self.locked_markers = {}
+        if isinstance(raw_markers, dict):
+            for p, lines in raw_markers.items():
+                if isinstance(p, str) and p and isinstance(lines, list):
+                    valid_lines = sorted({int(n) for n in lines if isinstance(n, int) and n >= 1})
+                    if valid_lines:
+                        self.locked_markers[os.path.abspath(p)] = valid_lines
+        self._untitled_locked = False
+        self.file_locked = False
         self._bear_gif_frames = []
         self._bear_gif_delays = []
         self._bear_gif_index = 0
@@ -552,6 +567,12 @@ class AmelieNotepad:
                 "always_on_top": self.always_on_top,
                 "bear_toggle_on": self.bear_toggle_on,
                 "bear_img_mode": self.bear_img_mode,
+                "locked_files": sorted(self.locked_files),
+                "locked_markers": {
+                    p: sorted(lines)
+                    for p, lines in self.locked_markers.items()
+                    if p in self.locked_files and lines
+                },
             }
             with open(self.settings_path, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)
@@ -699,6 +720,22 @@ class AmelieNotepad:
             cursor="fleur",
         )
         self.title_lbl.pack(side=tk.LEFT, padx=(6, 10))
+
+        self.lock_btn = tk.Button(
+            self.title_bar,
+            text="🔓",
+            command=self.toggle_file_lock,
+            bg=s["bg_panel"],
+            fg=s["muted_fg"],
+            activebackground=s["bg_input"],
+            activeforeground=s["accent"],
+            bd=0,
+            padx=6,
+            pady=0,
+            font=("Segoe UI Emoji", 10),
+            cursor="hand2",
+        )
+        self.lock_btn.pack(side=tk.LEFT, padx=(0, 6), pady=(0, 6), anchor="n")
 
         win_btn_style = {
             "bg": s["bg_panel"],
@@ -1391,6 +1428,7 @@ class AmelieNotepad:
 
         self.skin_btn.configure(text=f"Skin: {s['label']}")
         self._refresh_pin_button_style()
+        self._refresh_lock_button_style()
 
         self.top_hint.configure(bg=s["bg_panel"], fg=s["muted_fg"], font=self.ui_font)
         self.floating_bear.configure(bg=s["bg_panel"])
@@ -1508,10 +1546,62 @@ class AmelieNotepad:
     def toggle_topmost(self):
         self._apply_topmost(not self.always_on_top, save=True)
 
+    def _sync_lock_state_for_current_file(self):
+        if self.current_file:
+            self.file_locked = os.path.abspath(self.current_file) in self.locked_files
+        else:
+            self.file_locked = bool(getattr(self, "_untitled_locked", False))
+        self._refresh_lock_button_style()
+
+    def _refresh_lock_button_style(self):
+        s = self.skin
+        if not hasattr(self, "lock_btn"):
+            return
+        if self.file_locked:
+            self.lock_btn.configure(
+                text="🔒",
+                bg=s["bg_panel"],
+                fg=s["accent"],
+                activebackground=s["bg_input"],
+                activeforeground=s["title_fg"],
+            )
+        else:
+            self.lock_btn.configure(
+                text="🔓",
+                bg=s["bg_panel"],
+                fg=s["muted_fg"],
+                activebackground=s["bg_input"],
+                activeforeground=s["accent"],
+            )
+
+    def toggle_file_lock(self):
+        if self.current_file:
+            key = os.path.abspath(self.current_file)
+            if key in self.locked_files:
+                self.locked_files.remove(key)
+                self.file_locked = False
+            else:
+                self.locked_files.add(key)
+                self.file_locked = True
+                if self.marked_lines:
+                    self.locked_markers[key] = sorted(self.marked_lines)
+            self._save_settings()
+        else:
+            self._untitled_locked = not self._untitled_locked
+            self.file_locked = self._untitled_locked
+        self._refresh_lock_button_style()
+        self._update_title()
+        if hasattr(self, "top_hint"):
+            msg = "Locked (text & markers)" if self.file_locked else "Unlocked"
+            self.top_hint.config(text=msg, fg=self.skin["muted_fg"])
+            self.root.after(1600, lambda: self.top_hint.config(text="", fg=self.skin["muted_fg"]))
+
+
     def _bind_events(self):
         self.root.bind("<Control-s>", lambda e: (self.save_file(), "break")[1])
         self.root.bind("<Control-o>", lambda e: (self.open_file_dialog(), "break")[1])
         self.root.bind("<Control-r>", lambda e: (self.restore_opened_version(), "break")[1])
+        self.root.bind("<Control-R>", lambda e: (self.restore_opened_version(), "break")[1])
         self.root.bind("<Control-f>", lambda e: (self.toggle_search(), "break")[1])
         self.root.bind("<Control-g>", lambda e: (self.toggle_goto(), "break")[1])
         self.root.bind("<Control-t>", lambda e: (self.toggle_topmost(), "break")[1])
@@ -1528,6 +1618,8 @@ class AmelieNotepad:
         self.text.bind("<Shift-End>", self._select_to_line_end_protected)
         self.text.bind("<Shift-Home>", self._select_to_line_start_protected)
         self.text.bind("<Control-v>", self._paste_replace_protected)
+        self.text.bind("<Control-Shift-V>", lambda e: self._paste_replace_protected(e, force_exact=True))
+        self.text.bind("<Control-Shift-v>", lambda e: self._paste_replace_protected(e, force_exact=True))
         self.text.bind("<ButtonPress-1>", self._on_text_mouse_down)
         self.text.bind("<Double-Button-1>", lambda e: "break")
         self.text.bind("<Triple-Button-1>", lambda e: "break")
@@ -1541,6 +1633,8 @@ class AmelieNotepad:
         self.gutter.bind("<Shift-Button-1>", self._on_gutter_shift_click)
         self.root.bind("<Control-m>", lambda e: (self._toggle_marker_at_cursor(), "break")[1])
         self.root.bind("<Control-Shift-M>", lambda e: (self._mark_range_to_cursor(), "break")[1])
+        self.root.bind_all("<F2>", self._on_jump_marked_next)
+        self.root.bind_all("<Shift-F2>", self._on_jump_marked_prev)
 
 
         self.search_var.trace_add("write", lambda *_: self._schedule_search_update())
@@ -2005,23 +2099,77 @@ class AmelieNotepad:
                 self.root.update()
         return "break"
 
-    def _paste_replace_protected(self, _event=None):
+    EXACT_PASTE_EXTENSIONS = {
+        ".yml",
+        ".yaml",
+        ".py",
+        ".mk",
+        ".diff",
+        ".patch",
+        ".tsv",
+        ".csv",
+        ".log",
+        ".ini",
+        ".toml",
+    }
+
+    def _should_preserve_paste_indent(self):
+        if not self.current_file:
+            return True
+        base = os.path.basename(self.current_file).lower()
+        if base in {"makefile", "gnumakefile"}:
+            return False
+        ext = os.path.splitext(base)[1]
+        return ext not in self.EXACT_PASTE_EXTENSIONS
+
+    def _paste_replace_protected(self, _event=None, force_exact=False):
+        if self.file_locked:
+            return "break"
         active_range = self._get_active_protected_range()
-        if not active_range:
+        used_sel = False
+        if active_range:
+            start, end = active_range
+        elif self.text.tag_ranges("sel"):
+            start, end = self.text.index(tk.SEL_FIRST), self.text.index(tk.SEL_LAST)
+            used_sel = True
+        else:
             return
-        start, end = active_range
         if self.text.compare(start, "==", end):
             self._clear_protected_highlight()
             return
         clip = self._get_clipboard_text_safe()
         if not clip:
             return "break"
+
+        clip_norm = clip.replace("\r\n", "\n")
+        start_line, start_col = map(int, self.text.index(start).split("."))
+        end_line, end_col = map(int, self.text.index(end).split("."))
+        orig_line = self.text.get(f"{start_line}.0", f"{start_line}.end")
+        indent_match = re.match(r"^[ \t]+", orig_line)
+        line_indent = indent_match.group(0) if indent_match else ""
+        line_end_col = len(orig_line)
+
+        is_line_replace = (
+            not force_exact
+            and self._should_preserve_paste_indent()
+            and start_line == end_line
+            and bool(line_indent)
+            and start_col <= len(line_indent)
+            and end_col >= line_end_col
+            and "\n" not in clip_norm
+            and not clip_norm.startswith((" ", "\t"))
+        )
+        if is_line_replace:
+            clip = line_indent + clip_norm.lstrip(" \t")
+
         self._last_search_match = None
         self.text.edit_separator()
         self.text.delete(start, end)
         self.text.insert(start, clip)
         self.text.mark_set("insert", f"{start}+{len(clip)}c")
         self.text.edit_separator()
+        if used_sel:
+            self.text.tag_remove("sel", "1.0", tk.END)
         self._clear_protected_highlight()
         self._on_content_changed()
         self._update_cursor_status()
@@ -2102,6 +2250,8 @@ class AmelieNotepad:
         return True
 
     def _on_text_key_press(self, event):
+        if self.file_locked:
+            return "break"
         if event.keysym.lower() == "v" and (event.state & 0x4 or event.state & 0x20000):
             res = self._paste_replace_protected(event)
             return "break" if res == "break" else res
@@ -2129,7 +2279,12 @@ class AmelieNotepad:
             self.text.tag_remove("protected_hl", "1.0", tk.END)
             self.text.tag_remove("protected_hl_blur", "1.0", tk.END)
             self.text.tag_remove("sel", "1.0", tk.END)
-            self._delete_range_trim_blank_indent(start, end, keep_single_newline=False)
+            if self._should_preserve_paste_indent():
+                self._delete_range_trim_blank_indent(start, end, keep_single_newline=False)
+            else:
+                self.text.edit_separator()
+                self.text.delete(start, end)
+                self.text.edit_separator()
             self.text.mark_set("insert", start)
             if event.keysym in ("BackSpace", "Delete"):
                 self.text.tag_remove("protected_hl", "1.0", tk.END)
@@ -2214,6 +2369,29 @@ class AmelieNotepad:
         total_lines = int(self.text.index("end-1c").split(".")[0])
         self.marked_lines.update(range(max(1, lo), min(total_lines, hi) + 1))
         self._redraw_gutter()
+
+    def _on_jump_marked_next(self, _event=None):
+        self.jump_to_marked_line(1)
+        return "break"
+
+    def _on_jump_marked_prev(self, _event=None):
+        self.jump_to_marked_line(-1)
+        return "break"
+
+    def jump_to_marked_line(self, direction=1):
+        print("F2 fired:", direction, sorted(self.marked_lines), flush=True)
+        total_lines = int(self.text.index("end-1c").split(".")[0])
+        marks = sorted(ln for ln in self.marked_lines if 1 <= ln <= total_lines)
+        if not marks:
+            return
+        cur = int(self.text.index("insert").split(".")[0])
+        if direction >= 0:
+            candidates = [ln for ln in marks if ln > cur]
+            target = candidates[0] if candidates else marks[0]
+        else:
+            candidates = [ln for ln in marks if ln < cur]
+            target = candidates[-1] if candidates else marks[-1]
+        self.jump_to_line(target)
 
     def keep_lines_up_to_cursor_and_mark_rest(self, end_line=5000):
         cur = int(self.text.index("insert").split(".")[0])
@@ -2474,7 +2652,12 @@ class AmelieNotepad:
         idx = self.text.index(f"@5,{max(0, y)}")
         return int(idx.split(".")[0])
 
+    def _markers_locked(self):
+        return bool(self.file_locked)
+
     def _on_gutter_click(self, event):
+        if self._markers_locked():
+            return "break"
         line_num = self._line_from_gutter_y(event.y)
         if line_num in self.marked_lines:
             self.marked_lines.remove(line_num)
@@ -2485,6 +2668,8 @@ class AmelieNotepad:
         return "break"
 
     def _on_gutter_shift_click(self, event):
+        if self._markers_locked():
+            return "break"
         target = self._line_from_gutter_y(event.y)
         anchor = self.marker_anchor or int(self.text.index("insert").split(".")[0])
         lo, hi = sorted((anchor, target))
@@ -2496,6 +2681,8 @@ class AmelieNotepad:
         return "break"
 
     def _toggle_marker_at_cursor(self):
+        if self._markers_locked():
+            return
         line_num = int(self.text.index("insert").split(".")[0])
         if line_num in self.marked_lines:
             self.marked_lines.remove(line_num)
@@ -2505,6 +2692,8 @@ class AmelieNotepad:
         self._redraw_gutter()
 
     def _mark_range_to_cursor(self):
+        if self._markers_locked():
+            return
         cur = int(self.text.index("insert").split(".")[0])
         anchor = self.marker_anchor if self.marker_anchor else 1
         lo, hi = sorted((anchor, cur))
@@ -2513,6 +2702,8 @@ class AmelieNotepad:
         self._redraw_gutter()
 
     def keep_lines_up_to_cursor_and_mark_rest(self, end_line=5000):
+        if self._markers_locked():
+            return
         cur = int(self.text.index("insert").split(".")[0])
         total_lines = int(self.text.index("end-1c").split(".")[0])
         start = min(cur + 1, total_lines)
@@ -2535,6 +2726,17 @@ class AmelieNotepad:
             self.text.tag_add("marked_line", f"{ln}.0", f"{ln}.end+1c")
         self._applied_marker_lines = set(valid)
         self.text.tag_lower("marked_line")
+
+    def _sync_locked_markers_cache(self):
+        if not self.current_file:
+            return
+        key = os.path.abspath(self.current_file)
+        if key in self.locked_files:
+            if self.marked_lines:
+                self.locked_markers[key] = sorted(self.marked_lines)
+            else:
+                self.locked_markers.pop(key, None)
+            self._save_settings()
 
     def _redraw_gutter(self):
         s = self.skin
@@ -2562,7 +2764,8 @@ class AmelieNotepad:
             self.search_entry.focus_force()
             return self._on_search_paste(event)
         if event and event.widget is self.text:
-            return self._paste_replace_protected(event)
+            if self._get_active_protected_range() or self.text.tag_ranges("sel"):
+                return self._paste_replace_protected(event)
 
     def _get_clipboard_text_safe(self):
         for _ in range(5):
@@ -2957,8 +3160,13 @@ class AmelieNotepad:
             messagebox.showerror("Open Error", f"Could not open file:\n{exc}")
             return
         self.current_file = os.path.abspath(filepath)
+        self._sync_lock_state_for_current_file()
         self._write_backup_text(content, "onopen")
         self.marked_lines.clear()
+        if self.file_locked:
+            total_lines = len(content.split("\n"))
+            saved_marks = self.locked_markers.get(self.current_file, [])
+            self.marked_lines.update(ln for ln in saved_marks if 1 <= ln <= total_lines)
         self._clear_protected_highlight()
         self.hide_search()
         self.hide_goto()
@@ -2976,6 +3184,9 @@ class AmelieNotepad:
             self.set_bear_image_mode(self.bear_img_mode)
 
     def restore_opened_version(self):
+        if self.file_locked:
+            messagebox.showinfo("Locked", "Unlock the file before restoring it.", parent=self.root)
+            return
         if self.opened_text is None:
             messagebox.showinfo("Restore", "Nothing to restore yet. Open a file first.", parent=self.root)
             return
@@ -3008,6 +3219,8 @@ class AmelieNotepad:
         self.text.focus_force()
 
     def save_file(self, silent=False):
+        if self.file_locked and silent:
+            return
         if not self.current_file:
             path = filedialog.asksaveasfilename(title="Save File", defaultextension=".lua", filetypes=[("Lua Files", "*.lua"), ("Text Files", "*.txt"), ("All Files", "*.*")])
             if not path:
