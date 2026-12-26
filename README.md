@@ -2,17 +2,10 @@
 
 # AmelieNotepad
 
-An ultra-lightweight (~30 MB RAM) custom code and text editor CTRL-C and CTRL-V friendly all in purpose braindead slave to AI text editor. Floating bear trigger, skin-driven scrollbars, custom protected highlights, and exact focus-loss rules
+An ultra-lightweight (~30 MB RAM) custom code and text editor CTRL-C and CTRL-V friendly all in purpose braindead slave to AI text editor. Floating bear trigger, skin-driven scrollbars, custom protected highlights, and exact fast copy paste rule setlist. v200+
 
 ## Key Features
 Fast copy-paste workflow: Built for rapid AI-prompt/code round-trips (Ctrl+C, Ctrl+V, paste-replace on protected highlights, and safe clipboard handling)
 
-Search & jump loop: Instant Ctrl+F find bar with line-number pills, match cycling, and Ctrl+G go-to-line
-
-Protected highlights: Custom selection/highlight state that stays put across focus shifts so you can copy, overwrite, or step through edits without losing your spot
-
-Save, restore & backups: Quick Ctrl+S saves, Ctrl+R restore to opened version, and automatic .bak snapshots on open/save
-
-Line markers & gutter: Clickable/shift-clickable line markers, unsaved-line indicators, and skin-matched scrollbars
-
-Desktop-resident utility: Always-on-top pinning, opacity cycling, multi-skin themes, system tray saving/IPC single-instance reuse, and an optional floating bear toggle
+Note: Make the backup admin privileges in Windows, create an Exe file, I didn't include Gif cause it had NSFW in it but feel free to use any Gif you find and rename it "Bear.gif"
+Note2: If you want instant Gif loadup type shell:startup in explorer and add a shortcut of the exe in there.
