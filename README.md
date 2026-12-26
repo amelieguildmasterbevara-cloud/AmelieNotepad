@@ -6,4 +6,4 @@ An ultra-lightweight (~30 MB RAM) custom code and text editor CTRL-C and CTRL-V 
 - Fast copy-paste workflow: Built for rapid AI-prompt/code round-trips (Ctrl+C, Ctrl+V, paste-replace, and safe clipboard handling) — pretty much from my testing I can copy or delete whatever AI tells me and don't have to think about it.
 - Minimizing the program or opening a new file saves the files as well as closing. Putting row markers btw you can jump to them by F2 or Shift F2 then locking the file lets you jump through your row markers on a locked file.
 
-> - Make the backup admin privileges in Windows, Backup folder `C:\Program Files (x86)\!AmelieNotepad\Backups`, create an Exe file. If you want instant GIF loadup on computer initialization, type `shell:startup` in Explorer and add a shortcut of the exe in there.
+> - Make the backup admin privileges in Windows, Backup folder `C:\Program Files (x86)\!AmelieNotepad\Backups`, create an Exe file. If you want instant GIF loadup on computer initialization, type `shell:startup` in Explorer and add a shortcut of the exe in there. Add your Gif-Name it `Bear.gif`
