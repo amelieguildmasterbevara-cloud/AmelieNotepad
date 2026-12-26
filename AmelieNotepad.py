@@ -1633,6 +1633,8 @@ class AmelieNotepad:
         self.gutter.bind("<Shift-Button-1>", self._on_gutter_shift_click)
         self.root.bind("<Control-m>", lambda e: (self._toggle_marker_at_cursor(), "break")[1])
         self.root.bind("<Control-Shift-M>", lambda e: (self._mark_range_to_cursor(), "break")[1])
+        self.text.bind("<F2>", self._on_jump_marked_next)
+        self.text.bind("<Shift-F2>", self._on_jump_marked_prev)
         self.root.bind_all("<F2>", self._on_jump_marked_next)
         self.root.bind_all("<Shift-F2>", self._on_jump_marked_prev)
 
@@ -2371,17 +2373,25 @@ class AmelieNotepad:
         self._redraw_gutter()
 
     def _on_jump_marked_next(self, _event=None):
+        if self.root.focus_displayof() is None:
+            return
         self.jump_to_marked_line(1)
         return "break"
 
     def _on_jump_marked_prev(self, _event=None):
+        if self.root.focus_displayof() is None:
+            return
         self.jump_to_marked_line(-1)
         return "break"
 
     def jump_to_marked_line(self, direction=1):
-        print("F2 fired:", direction, sorted(self.marked_lines), flush=True)
         total_lines = int(self.text.index("end-1c").split(".")[0])
         marks = sorted(ln for ln in self.marked_lines if 1 <= ln <= total_lines)
+        if not marks and self.file_locked and self.current_file:
+            cached = self.locked_markers.get(os.path.abspath(self.current_file), [])
+            marks = sorted(ln for ln in cached if 1 <= ln <= total_lines)
+            if marks:
+                self.marked_lines.update(marks)
         if not marks:
             return
         cur = int(self.text.index("insert").split(".")[0])
@@ -3079,6 +3089,9 @@ class AmelieNotepad:
         target = max(1, min(line_num, total_lines))
         idx = f"{target}.0"
         self.text.mark_set("insert", idx)
+        self.text.see(idx)
+        self.root.update_idletasks()
+        self.text.yview_moveto(max(0.0, (target - 3) / max(1, total_lines)))
         self.text.see(idx)
         self._redraw_gutter()
         self._update_cursor_status()
