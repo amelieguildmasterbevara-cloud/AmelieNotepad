@@ -1,4 +1,4 @@
-![The Notepad](https://github.com/amelieguildmasterbevara-cloud/AmelieNotepad/blob/main/AmelieNotepad.jpeg)
+![The Notepad](https://github.com/amelieguildmasterbevara-cloud/AmelieNotepad/blob/main/Screenshot%202026-12-26%20113254.png)
 
 # AmelieNotepad
 
