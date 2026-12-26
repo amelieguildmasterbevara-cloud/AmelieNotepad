@@ -14,8 +14,7 @@ APP_PORT = 47891
 DEFAULT_SKIN = "neon_violet_grid"
 OPACITY_STEPS = (0.60, 0.72, 0.82, 0.90, 1.0)
 
-# Futuristic skins inspired by the AMELIE // DESKTOP WORKSPACE artwork,
-# each with a default see-through alpha level.
+
 SKINS = {
     "neon_violet_grid": {
         "label": "Neon Violet",
@@ -267,32 +266,6 @@ def get_resource_dir():
         return sys._MEIPASS
     return os.path.dirname(os.path.abspath(__file__))
 
-def load_cropped_bg(path, width, height):
-    if not HAS_PIL or width <= 1 or height <= 1:
-        return None
-    candidates = [path]
-    root, ext = os.path.splitext(path)
-    if ext.lower() in (".jpg", ".jpeg"):
-        candidates.insert(0, root + ".png")
-    chosen = next((p for p in candidates if os.path.isfile(p)), None)
-    if not chosen:
-        return None
-    try:
-        img = Image.open(chosen).convert("RGB")
-    except Exception:
-        return None
-    target_ratio = width / height
-    src_w, src_h = img.size
-    src_ratio = src_w / src_h
-    if src_ratio > target_ratio:
-        new_w = int(src_h * target_ratio)
-        left = (src_w - new_w) // 2
-        img = img.crop((left, 0, left + new_w, src_h))
-    else:
-        new_h = int(src_w / target_ratio)
-        top = (src_h - new_h) // 2
-        img = img.crop((0, top, src_w, top + new_h))
-    return ImageTk.PhotoImage(img.resize((width, height), Image.Resampling.LANCZOS))
 
 
 def forward_to_existing_instance(filepath):
@@ -422,7 +395,7 @@ class AmelieNotepad:
         self.root = root
         self.app_dir = get_app_dir()
         self.res_dir = get_resource_dir()
-        self.backup_dir = os.path.join(self.app_dir, "Backups")
+        self.backup_dir = r"C:\Program Files (x86)\!AmelieNotepad\Backups"
         self.settings_path = os.path.join(self.app_dir, "AmelieNotepad_settings.json")
         os.makedirs(self.backup_dir, exist_ok=True)
 
@@ -437,15 +410,19 @@ class AmelieNotepad:
             self.opacity = default_alpha
         self.always_on_top = bool(self.settings.get("always_on_top", True))
         self.bear_toggle_on = bool(self.settings.get("bear_toggle_on", False))
-        self.bear_img_mode = self.settings.get("bear_img_mode", "icon")  # "icon", "bear_gif", "bear2_img", "bear2_gif", "bg", "eye"
+        self.bear_img_mode = self.settings.get("bear_img_mode", "bear_gif")  # "bear_gif", "eye"
+        self.shell_mode = bool(self.settings.get("shell_mode", False))
         self._bear_gif_frames = []
         self._bear_gif_delays = []
         self._bear_gif_index = 0
         self._bear_gif_job = None
+        self._tray_icon = None
+        self._tray_thread = None
 
         self.current_file = None
         self.saved_lines = []
         self.marked_lines = set()
+        self.marker_anchor = None
         self.protected_range = None
         self.is_dragging = False
         self.drag_anchor = None
@@ -462,19 +439,6 @@ class AmelieNotepad:
         self.opened_text = None
         self._saved_search_query = ""
         self._saved_search_idx = -1
-        candidates = [
-            os.path.join(self.res_dir, "Background.png"),
-            os.path.join(self.app_dir, "Background.png"),
-            os.path.join(self.app_dir, "dist", "Background.png"),
-            os.path.join(self.res_dir, "Background.jpeg"),
-            os.path.join(self.app_dir, "Background.jpeg"),
-            os.path.join(self.app_dir, "dist", "Background.jpeg"),
-        ]
-        self.bg_image_path = next((p for p in candidates if os.path.isfile(p)), candidates[0])
-        self._bg_photo = None
-        self._bg_canvas_img = None
-        self._text_win_id = None
-        self._bg_resize_job = None
         self._wndproc_ref = None
         self._prev_wndproc = None
 
@@ -489,18 +453,20 @@ class AmelieNotepad:
 
         self.root.title("AmelieNotepad")
         self._geom_save_job = None
-        saved_geom = self._sanitize_geometry(self.settings.get("window_geometry", "920x560"))
+        saved_geom = self._sanitize_geometry(self.settings.get("window_geometry", "456x520"))
         self.root.geometry(saved_geom)
-        self.root.minsize(350, 360)
+        self.root.minsize(370, 440)
         self.root.update_idletasks()
         self._enable_resizable_taskbar_window()
 
         self._apply_window_icons()
         self._build_ui()
         self._apply_skin(self.current_skin_key, save=False, use_skin_alpha=False)
+        # Shell mode removed
         self._apply_topmost(self.always_on_top, save=False)
         self._bind_events()
         self._start_ipc_server()
+        self._start_tray_icon()
         self._schedule_topmost_guard()
 
         if initial_file and os.path.isfile(initial_file):
@@ -525,27 +491,27 @@ class AmelieNotepad:
         return {}
 
     def _sanitize_geometry(self, geom_str):
-        default_w, default_h = 920, 560
+        default_w, default_h = 456, 520
         try:
             size_part = geom_str.split("+")[0]
             w_s, h_s = size_part.lower().split("x", 1)
-            w = max(350, int(w_s))
-            h = max(360, int(h_s))
+            w = max(370, int(w_s))
+            h = max(440, int(h_s))
         except Exception:
             w, h = default_w, default_h
 
         screen_w = max(800, self.root.winfo_screenwidth())
         screen_h = max(600, self.root.winfo_screenheight())
-        max_w = int(screen_w * 0.92)
-        max_h = int(screen_h * 0.78)  # prevents overly tall startup windows
+        max_w = int(screen_w * 0.98)
+        max_h = int(screen_h * 0.96)
         w = min(w, max_w)
         h = min(h, max_h)
 
         parts = geom_str.split("+")
         if len(parts) >= 3:
             try:
-                x = max(0, min(int(parts[1]), screen_w - 200))
-                y = max(0, min(int(parts[2]), screen_h - 120))
+                x = max(-screen_w, min(int(parts[1]), screen_w * 2 - 200))
+                y = max(-screen_h, min(int(parts[2]), screen_h * 2 - 120))
                 return f"{w}x{h}+{x}+{y}"
             except Exception:
                 pass
@@ -570,7 +536,6 @@ class AmelieNotepad:
                 return
             geom = self.root.geometry()
             if geom and "x" in geom:
-                self.settings["window_geometry"] = self._sanitize_geometry(geom)
                 self._save_settings()
         except Exception:
             pass
@@ -583,7 +548,6 @@ class AmelieNotepad:
                 "always_on_top": self.always_on_top,
                 "bear_toggle_on": self.bear_toggle_on,
                 "bear_img_mode": self.bear_img_mode,
-                "window_geometry": self._sanitize_geometry(self.settings.get("window_geometry", "920x560")),
             }
             with open(self.settings_path, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)
@@ -638,9 +602,13 @@ class AmelieNotepad:
                 logo_factor = max(1, full_img.width() // 20)
                 self._title_logo_icon = full_img.subsample(logo_factor, logo_factor)
 
-                loaded = self._load_bear_image()
-                if loaded is not None:
-                    self._bear_btn_icon = loaded
+                if self.bear_toggle_on:
+                    loaded = self._load_bear_image()
+                    if loaded is not None:
+                        self._bear_btn_icon = loaded
+                    else:
+                        btn_factor = max(1, full_img.width() // 96)
+                        self._bear_btn_icon = full_img.subsample(btn_factor, btn_factor)
                 else:
                     btn_factor = max(1, full_img.width() // 96)
                     self._bear_btn_icon = full_img.subsample(btn_factor, btn_factor)
@@ -739,7 +707,7 @@ class AmelieNotepad:
             "font": s["ui_font_bold"],
             "cursor": "hand2",
         }
-        self.close_win_btn = tk.Button(self.title_bar, text="✕", command=self._on_close, **win_btn_style)
+        self.close_win_btn = tk.Button(self.title_bar, text="✕", command=self._on_exit_requested, **win_btn_style)
         self.close_win_btn.pack(side=tk.RIGHT)
         self.min_win_btn = tk.Button(self.title_bar, text="—", command=self._minimize_window, **win_btn_style)
         self.min_win_btn.pack(side=tk.RIGHT)
@@ -771,6 +739,7 @@ class AmelieNotepad:
             b = tk.Button(self.top_bar, text=label, command=cmd, **btn_style)
             b.pack(side=tk.LEFT, padx=pad)
             self.top_buttons.append(b)
+
 
         self.pin_btn = tk.Button(self.top_bar, text="Pin: ON", command=self.toggle_topmost, **btn_style)
         self.pin_btn.pack(side=tk.LEFT, padx=2)
@@ -1067,7 +1036,7 @@ class AmelieNotepad:
                 if not prev:
                     return 0
                 if msg == WM_NCACTIVATE:
-                    # Keep non-client active state so DWM does not paint a white unfocused border.
+
                     return CallWindowProc(prev, h, msg, 1, -1)
                 if msg == WM_NCCALCSIZE and wparam:
                     return 0
@@ -1101,29 +1070,25 @@ class AmelieNotepad:
         h = event.height if event else self.bg_canvas.winfo_height()
         if w <= 1 or h <= 1:
             return
-        if self._text_win_id is not None:
+        if getattr(self, "_text_win_id", None) is not None:
             self.bg_canvas.itemconfigure(self._text_win_id, width=w, height=h)
-        if self._bg_resize_job is not None:
-            self.root.after_cancel(self._bg_resize_job)
-        self._bg_resize_job = self.root.after(60, lambda width=w, height=h: self._apply_bg_crop(width, height))
 
-    def _apply_bg_crop(self, w, h):
-        self._bg_resize_job = None
-        photo = load_cropped_bg(self.bg_image_path, w, h)
-        if photo is None:
-            return
-        self._bg_photo = photo
-        if self._bg_canvas_img is None:
-            self._bg_canvas_img = self.bg_canvas.create_image(0, 0, image=self._bg_photo, anchor="nw")
-        else:
-            self.bg_canvas.itemconfigure(self._bg_canvas_img, image=self._bg_photo)
-        self.bg_canvas.tag_lower(self._bg_canvas_img)
-        if self._text_win_id is not None:
-            self.bg_canvas.tag_raise(self._text_win_id)
+    def _save_if_dirty_quiet(self, backup_tag="presave"):
+        try:
+            self.root.update_idletasks()
+            geom = self.root.geometry()
+            if geom and "x" in geom and self.root.state() != "iconic":
+                self._save_settings()
+        except Exception:
+            pass
+        if self.current_file and self._has_unsaved_changes():
+          self.save_file(silent=True)
 
     def _minimize_window(self):
         self.hide_search(restore_text_focus=False, clear_tags=False)
         self.hide_goto(restore_text_focus=False)
+        if self.current_file and self._has_unsaved_changes():
+            self.save_file(silent=True)
         self.root.iconify()
 
     def _on_window_map(self, _event=None):
@@ -1279,10 +1244,7 @@ class AmelieNotepad:
         self._win_drag_origin = None
         self._drag_target = None
         try:
-            geom = self.root.geometry()
-            if geom and "x" in geom:
-                self.settings["window_geometry"] = self._sanitize_geometry(geom)
-                self._save_settings()
+            self._save_settings()
         except Exception:
             pass
         return "break"
@@ -1294,17 +1256,14 @@ class AmelieNotepad:
         if not self._resize_origin:
             return
         sx, sy, sw, sh = self._resize_origin
-        w = max(350, int(sw + (event.x_root - sx)))
-        h = max(360, int(sh + (event.y_root - sy)))
+        w = max(370, int(sw + (event.x_root - sx)))
+        h = max(440, int(sh + (event.y_root - sy)))
         self.root.geometry(f"{w}x{h}")
 
     def _stop_window_resize(self, _event=None):
         self._resize_origin = None
         try:
-            geom = self.root.geometry()
-            if geom and "x" in geom:
-                self.settings["window_geometry"] = self._sanitize_geometry(geom)
-                self._save_settings()
+            self._save_settings()
         except Exception:
             pass
 
@@ -1318,32 +1277,8 @@ class AmelieNotepad:
             "w": self.root.winfo_width(),
             "h": self.root.winfo_height(),
         }
-        if self._bg_canvas_img is not None:
-            self.bg_canvas.itemconfigure(self._bg_canvas_img, state="hidden")
+        
         return "break"
-
-    def _drag_edge_resize(self, event):
-        state = getattr(self, "_edge_resize", None)
-        if not state:
-            return "break"
-        edge = state["edge"]
-        dx = event.x_root - state["start_x"]
-        dy = event.y_root - state["start_y"]
-        min_w, min_h = 350, 360
-
-        x, y, w, h = state["x"], state["y"], state["w"], state["h"]
-        if "e" in edge:
-            w = max(min_w, state["w"] + dx)
-        if "s" in edge:
-            h = max(min_h, state["h"] + dy)
-        if "w" in edge:
-            new_w = max(min_w, state["w"] - dx)
-            x = state["x"] + (state["w"] - new_w)
-            w = new_w
-        if "n" in edge:
-            new_h = max(min_h, state["h"] - dy)
-            y = state["y"] + (state["h"] - new_h)
-            h = new_h
 
     def _drag_edge_resize(self, event):
         state = getattr(self, "_edge_resize", None)
@@ -1352,7 +1287,7 @@ class AmelieNotepad:
         edge = state["edge"]
         dx = int(event.x_root - state["start_x"])
         dy = int(event.y_root - state["start_y"])
-        min_w, min_h = 350, 360
+        min_w, min_h = 370, 440
 
         x, y, w, h = state["x"], state["y"], state["w"], state["h"]
         if "e" in edge:
@@ -1376,12 +1311,11 @@ class AmelieNotepad:
     def _end_edge_resize(self, _event=None):
         if getattr(self, "_edge_resize", None) is not None:
             self._edge_resize = None
-            geom = self.root.geometry()
-            if geom and "x" in geom:
-                self.settings["window_geometry"] = self._sanitize_geometry(geom)
+            try:
                 self._save_settings()
-        if self._bg_canvas_img is not None:
-            self.bg_canvas.itemconfigure(self._bg_canvas_img, state="normal")
+            except Exception:
+                pass
+        
         self._sync_bg_canvas()
         return "break"
 
@@ -1581,9 +1515,6 @@ class AmelieNotepad:
         self.root.bind("<Alt-a>", self._select_all_protected)
         self.root.bind("<Control-c>", self._copy_protected_or_sel)
         self.root.bind("<Escape>", self._on_escape)
-        self.root.bind("<F1>", lambda e: (self._f1_escape_line_start(), "break")[1])
-        self.text.bind("<F1>", lambda e: (self._f1_escape_line_start(), "break")[1])
-        self.text.bind("<F2>", lambda e: (self._f2_next_line_start(), "break")[1])
         self.root.bind("<Configure>", self._schedule_geometry_save)
         self.root.bind("<FocusOut>", self._on_root_focus_out)
         self.root.bind("<FocusIn>", self._on_root_focus_in)
@@ -1602,6 +1533,10 @@ class AmelieNotepad:
         self.text.bind("<KeyRelease>", self._on_text_key_release)
         self.text.bind("<Configure>", lambda e: self._redraw_gutter())
         self.text.bind("<MouseWheel>", lambda e: self.root.after_idle(self._redraw_gutter))
+        self.gutter.bind("<Button-1>", self._on_gutter_click)
+        self.gutter.bind("<Shift-Button-1>", self._on_gutter_shift_click)
+        self.root.bind("<Control-m>", lambda e: (self._toggle_marker_at_cursor(), "break")[1])
+        self.root.bind("<Control-Shift-M>", lambda e: (self._mark_range_to_cursor(), "break")[1])
 
 
         self.search_var.trace_add("write", lambda *_: self._schedule_search_update())
@@ -1615,7 +1550,7 @@ class AmelieNotepad:
         self.goto_entry.bind("<Return>", lambda e: (self.execute_goto(), "break")[1])
 
         self.root.bind("<" + "Map" + ">", self._on_window_map)
-        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.root.protocol("WM_DELETE_WINDOW", self._on_exit_requested)
 
     def _on_root_focus_out(self, event):
         if event.widget is not self.root:
@@ -1705,11 +1640,13 @@ class AmelieNotepad:
             return "break"
 
     def _clear_protected_highlight(self):
-        self.protected_range = None
-        self.text.tag_remove("protected_hl", "1.0", tk.END)
-        self.text.tag_remove("protected_hl_blur", "1.0", tk.END)
-        self.text.tag_remove("sel", "1.0", tk.END)
-        self._update_cursor_status()
+     if self.protected_range:
+         self._last_protected_range = self.protected_range
+     self.protected_range = None
+     self.text.tag_remove("protected_hl", "1.0", tk.END)
+     self.text.tag_remove("protected_hl_blur", "1.0", tk.END)
+     self.text.tag_remove("sel", "1.0", tk.END)
+     self._update_cursor_status()
 
     def _apply_protected_range(self, start_idx, end_idx):
         if self.text.compare(start_idx, "==", end_idx):
@@ -1782,13 +1719,29 @@ class AmelieNotepad:
         if not self.drag_anchor:
             return
         cur_idx = self.text.index(f"@{x},{y}")
+        if x >= self.text.winfo_width() - 4:
+            line_no = cur_idx.split(".")[0]
+            cur_idx = self.text.index(f"{line_no}.end")
+        if cur_idx == getattr(self, "_last_drag_idx", None):
+            return
+        self._last_drag_idx = cur_idx
         self.text.mark_set("insert", cur_idx)
-        self.text.tag_remove("sel", "1.0", tk.END)
-        self.text.tag_remove("protected_hl", "1.0", tk.END)
+        if getattr(self, "_drag_cleared_protected", False) is False:
+            self.text.tag_remove("protected_hl", "1.0", tk.END)
+            self._drag_cleared_protected = True
+        prev_start, prev_end = getattr(self, "_last_sel_range", (None, None))
         if self.text.compare(self.drag_anchor, "<", cur_idx):
-            self.text.tag_add("sel", self.drag_anchor, cur_idx)
+            new_start, new_end = self.drag_anchor, cur_idx
         elif self.text.compare(cur_idx, "<", self.drag_anchor):
-            self.text.tag_add("sel", cur_idx, self.drag_anchor)
+            new_start, new_end = cur_idx, self.drag_anchor
+        else:
+            new_start, new_end = None, None
+        if (new_start, new_end) != (prev_start, prev_end):
+            if prev_start and prev_end:
+                self.text.tag_remove("sel", prev_start, prev_end)
+            if new_start and new_end:
+                self.text.tag_add("sel", new_start, new_end)
+            self._last_sel_range = (new_start, new_end)
 
     def _drag_scroll_tick(self):
         self.drag_scroll_job = None
@@ -1797,22 +1750,20 @@ class AmelieNotepad:
         w, h = self.text.winfo_width(), self.text.winfo_height()
         x, y = self.drag_last_x, self.drag_last_y
         scrolled = False
-        if x > w - 10:
-            self.text.xview_scroll(4, "units")
+        edge_dx = max(0, x - (w - 10)) if x > w - 10 else (min(0, x - 10) if x < 10 else 0)
+        edge_dy = max(0, y - (h - 10)) if y > h - 10 else (min(0, y - 10) if y < 10 else 0)
+        step_x = max(-18, min(18, int(edge_dx * 0.25) + (3 if edge_dx > 0 else (-3 if edge_dx < 0 else 0))))
+        step_y = max(-24, min(24, int(edge_dy * 0.35) + (4 if edge_dy > 0 else (-4 if edge_dy < 0 else 0))))
+        if edge_dx:
+            self.text.xview_scroll(step_x, "units")
             scrolled = True
-        elif x < 10:
-            self.text.xview_scroll(-4, "units")
-            scrolled = True
-        if y > h - 10:
-            self.text.yview_scroll(2, "units")
-            scrolled = True
-        elif y < 10:
-            self.text.yview_scroll(-2, "units")
+        if edge_dy:
+            self.text.yview_scroll(step_y, "units")
             scrolled = True
         if scrolled:
             self._update_drag_selection(max(0, min(w - 1, x)), max(0, min(h - 1, y)))
-            self._redraw_gutter()
-        self.drag_scroll_job = self.root.after(16, self._drag_scroll_tick)
+            self._schedule_gutter_redraw()
+        self.drag_scroll_job = self.root.after(10, self._drag_scroll_tick)
 
     def _is_window_active(self):
         if sys.platform == "win32":
@@ -1852,7 +1803,7 @@ class AmelieNotepad:
                 if self.current_match_idx >= 0:
                     self._saved_search_idx = self.current_match_idx
             self.search_count_lbl.config(text="0 matches")
-            # Clear the query last so search_var's trace does not schedule another scan.
+            
             self.search_var.set("")
         if restore_text_focus:
             self.text.focus_set()
@@ -1893,6 +1844,9 @@ class AmelieNotepad:
 
     def _on_text_mouse_down(self, event):
         clicked_idx = self.text.index(f"@{event.x},{event.y}")
+        if event.x >= self.text.winfo_width() - 4:
+            line_no = clicked_idx.split(".")[0]
+            clicked_idx = self.text.index(f"{line_no}.end")
         self._refocus_pending = False
         self._focus_lost_at = 0.0
 
@@ -1927,6 +1881,9 @@ class AmelieNotepad:
                 return "break"
 
         self._clear_protected_highlight()
+        self._last_drag_idx = None
+        self._last_sel_range = (None, None)
+        self._drag_cleared_protected = False
         self.is_dragging = True
         self.drag_anchor = clicked_idx
         self.drag_last_x, self.drag_last_y = event.x, event.y
@@ -1953,12 +1910,15 @@ class AmelieNotepad:
             return "break"
         self.is_dragging = False
         self.drag_anchor = None
+        self._last_drag_idx = None
+        self._last_sel_range = (None, None)
+        self._drag_cleared_protected = False
         try:
             sel_start, sel_end = self.text.index("sel.first"), self.text.index("sel.last")
             if sel_start != sel_end:
                 self._apply_protected_range(sel_start, sel_end)
         except tk.TclError:
-            pass
+            self._last_protected_range = None
         self._update_cursor_status()
         return "break"
 
@@ -2018,7 +1978,7 @@ class AmelieNotepad:
                 if not user32.SetClipboardData(CF_UNICODETEXT, h_mem):
                     kernel32.GlobalFree(h_mem)
                     return False
-                h_mem = None  # Ownership transferred to Windows clipboard
+
             finally:
                 user32.CloseClipboard()
             return True
@@ -2108,6 +2068,35 @@ class AmelieNotepad:
 
         return False
 
+    def _delete_range_trim_blank_indent(self, start_idx, end_idx, keep_single_newline=False):
+        """Delete [start_idx, end_idx) and collapse any touched line that becomes whitespace-only."""
+        if self.text.compare(start_idx, "==", end_idx):
+            return False
+        if self.text.compare(start_idx, ">", end_idx):
+            start_idx, end_idx = end_idx, start_idx
+
+        start_line = int(self.text.index(start_idx).split(".")[0])
+        end_line = int(self.text.index(end_idx).split(".")[0])
+
+        self.text.edit_separator()
+        self.text.delete(start_idx, end_idx)
+
+        last_line = int(self.text.index("end-1c").split(".")[0])
+        hi = min(end_line, last_line)
+        lo = max(1, min(start_line, hi))
+        for line_no in range(hi, lo - 1, -1):
+            line_text = self.text.get(f"{line_no}.0", f"{line_no}.end")
+            if line_text and line_text.strip() == "":
+                if keep_single_newline:
+                    self.text.delete(f"{line_no}.0", f"{line_no}.end")
+                elif line_no < last_line:
+                    self.text.delete(f"{line_no}.0", f"{line_no}.end+1c")
+                else:
+                    self.text.delete(f"{line_no}.0", f"{line_no}.end")
+
+        self.text.edit_separator()
+        return True
+
     def _on_text_key_press(self, event):
         if event.keysym.lower() == "v" and (event.state & 0x4 or event.state & 0x20000):
             res = self._paste_replace_protected(event)
@@ -2136,13 +2125,11 @@ class AmelieNotepad:
             self.text.tag_remove("protected_hl", "1.0", tk.END)
             self.text.tag_remove("protected_hl_blur", "1.0", tk.END)
             self.text.tag_remove("sel", "1.0", tk.END)
-            self.text.edit_separator()
-            self.text.delete(start, end)
+            self._delete_range_trim_blank_indent(start, end, keep_single_newline=False)
             self.text.mark_set("insert", start)
             if event.keysym in ("BackSpace", "Delete"):
                 self.text.tag_remove("protected_hl", "1.0", tk.END)
                 self.text.tag_remove("protected_hl_blur", "1.0", tk.END)
-                self.text.edit_separator()
                 self._on_content_changed()
                 self._update_cursor_status()
                 return "break"
@@ -2176,26 +2163,101 @@ class AmelieNotepad:
 
     def _on_text_yscroll(self, first, last):
         self.v_scroll.set(first, last)
-        self._redraw_gutter()
+        self._schedule_gutter_redraw()
 
     def _on_scrollbar_y(self, *args):
         self.text.yview(*args)
+        self._schedule_gutter_redraw()
+
+    def _line_from_gutter_y(self, y):
+        idx = self.text.index(f"@5,{max(0, y)}")
+        return int(idx.split(".")[0])
+
+    def _on_gutter_click(self, event):
+        line_num = self._line_from_gutter_y(event.y)
+        if line_num in self.marked_lines:
+            self.marked_lines.remove(line_num)
+        else:
+            self.marked_lines.add(line_num)
+            self.marker_anchor = line_num
+        self._redraw_gutter()
+        return "break"
+
+    def _on_gutter_shift_click(self, event):
+        target = self._line_from_gutter_y(event.y)
+        anchor = self.marker_anchor or int(self.text.index("insert").split(".")[0])
+        lo, hi = sorted((anchor, target))
+        total_lines = int(self.text.index("end-1c").split(".")[0])
+        hi = min(hi, total_lines)
+        self.marked_lines.update(range(lo, hi + 1))
+        self.marker_anchor = target
+        self._redraw_gutter()
+        return "break"
+
+    def _toggle_marker_at_cursor(self):
+        line_num = int(self.text.index("insert").split(".")[0])
+        if line_num in self.marked_lines:
+            self.marked_lines.remove(line_num)
+        else:
+            self.marked_lines.add(line_num)
+            self.marker_anchor = line_num
+        self._redraw_gutter()
+
+    def _mark_range_to_cursor(self):
+        cur = int(self.text.index("insert").split(".")[0])
+        anchor = self.marker_anchor if self.marker_anchor else 1
+        lo, hi = sorted((anchor, cur))
+        total_lines = int(self.text.index("end-1c").split(".")[0])
+        self.marked_lines.update(range(max(1, lo), min(total_lines, hi) + 1))
+        self._redraw_gutter()
+
+    def keep_lines_up_to_cursor_and_mark_rest(self, end_line=5000):
+        cur = int(self.text.index("insert").split(".")[0])
+        total_lines = int(self.text.index("end-1c").split(".")[0])
+        start = min(cur + 1, total_lines)
+        stop = min(end_line, total_lines)
+        if start <= stop:
+            self.marked_lines.update(range(start, stop + 1))
+            self.marker_anchor = cur
+            self._redraw_gutter()
+
+    def _refresh_marker_tags(self):
+        total_lines = int(self.text.index("end-1c").split(".")[0])
+        valid = {ln for ln in self.marked_lines if 1 <= ln <= total_lines}
+        self.marked_lines = valid
+        prev = getattr(self, "_applied_marker_lines", set())
+        if valid == prev:
+            return
+        for ln in prev - valid:
+            self.text.tag_remove("marked_line", f"{ln}.0", f"{ln}.end+1c")
+        for ln in valid - prev:
+            self.text.tag_add("marked_line", f"{ln}.0", f"{ln}.end+1c")
+        self._applied_marker_lines = set(valid)
+        self.text.tag_lower("marked_line")
+
+    def _schedule_gutter_redraw(self):
+        if getattr(self, "_gutter_job", None) is not None:
+            return
+        self._gutter_job = self.root.after_idle(self._flush_gutter_redraw)
+
+    def _flush_gutter_redraw(self):
+        self._gutter_job = None
         self._redraw_gutter()
 
     def _redraw_gutter(self):
         s = self.skin
         self.gutter.delete("all")
         total_lines = int(self.text.index("end-1c").split(".")[0])
-        current_lines = self.text.get("1.0", "end-1c").split("\n")
         first_visible = int(self.text.index("@0,0").split(".")[0])
         last_visible = int(self.text.index(f"@0,{self.text.winfo_height()}").split(".")[0])
+        saved_len = len(self.saved_lines)
         for line_num in range(first_visible, min(last_visible + 1, total_lines + 1)):
             dline = self.text.dlineinfo(f"{line_num}.0")
             if dline is None:
                 continue
             y, h = dline[1], dline[3]
             idx = line_num - 1
-            if idx >= len(self.saved_lines) or current_lines[idx] != self.saved_lines[idx]:
+            if idx >= saved_len or self.text.get(f"{line_num}.0", f"{line_num}.end") != self.saved_lines[idx]:
                 self.gutter.create_rectangle(0, y + 1, 3, y + h - 1, fill=s["accent"], outline="")
             is_marked = line_num in self.marked_lines
             if is_marked:
@@ -2274,22 +2336,10 @@ class AmelieNotepad:
         self._stop_bear_gif()
         mode = self.bear_img_mode
         if mode == "eye":
-            filenames = ["Eye.png", "Eye.jpg", "Eye.jpeg"]
+            filenames = ["AmelieNotepad.png"]
             target_size = 140
-        elif mode == "bg":
-            filenames = ["Background.png", "Background.jpg", "Background.jpeg"]
-            target_size = 180
-        elif mode == "bear_gif":
-            filenames = ["Bear.gif"]
-            target_size = 180
-        elif mode == "bear2_img":
-            filenames = ["Bear 2.jpeg", "Bear2.jpeg", "Bear 2.jpg", "Bear2.jpg"]
-            target_size = 180
-        elif mode == "bear2_gif":
-            filenames = ["Bear2.gif", "Bear 2.gif"]
-            target_size = 180
         else:
-            filenames = ["Bear.jpeg", "Bear.jpg", "AmelieNotepad.png"]
+            filenames = ["Bear.gif"]
             target_size = 180
 
         path = self._find_asset(filenames)
@@ -2341,20 +2391,16 @@ class AmelieNotepad:
         self._save_settings()
 
     def cycle_bear_image(self):
-        order = ("icon", "bear_gif", "bear2_img", "bear2_gif", "bg", "eye")
-        try:
-            idx = (order.index(self.bear_img_mode) + 1) % len(order)
-        except ValueError:
-            idx = 0
-        self.set_bear_image_mode(order[idx])
+      order = ("bear_gif", "eye")
+      try:
+          idx = (order.index(self.bear_img_mode) + 1) % len(order)
+      except ValueError:
+          idx = 0
+      self.set_bear_image_mode(order[idx])
 
     def _show_bear_menu(self):
         menu = tk.Menu(self.root, tearoff=0)
-        menu.add_command(label="Bear (Bear.jpeg)", command=lambda: self.set_bear_image_mode("icon"))
         menu.add_command(label="Bear GIF (Bear.gif)", command=lambda: self.set_bear_image_mode("bear_gif"))
-        menu.add_command(label="Bear 2 (Bear 2.jpeg)", command=lambda: self.set_bear_image_mode("bear2_img"))
-        menu.add_command(label="Bear 2 GIF (Bear2.gif)", command=lambda: self.set_bear_image_mode("bear2_gif"))
-        menu.add_command(label="Background", command=lambda: self.set_bear_image_mode("bg"))
         menu.add_command(label="Eye (Eye.png)", command=lambda: self.set_bear_image_mode("eye"))
         menu.add_separator()
         menu.add_command(label="Cycle Next", command=self.cycle_bear_image)
@@ -2419,71 +2465,93 @@ class AmelieNotepad:
     def _clear_last_search_match_on_range(self):
         self._last_search_match = None
 
-    def _f1_escape_line_start(self):
-        idx = self.protected_range[0] if self.protected_range else self.text.index("insert")
-        line = idx.split(".")[0]
-        if self.search_bar.winfo_ismapped() or self.goto_bar.winfo_ismapped():
-            self.hide_search(restore_text_focus=False, clear_tags=False)
-            self.hide_goto(restore_text_focus=False)
-        self.protected_range = None
-        self.text.tag_remove("protected_hl", "1.0", tk.END)
-        self.text.tag_remove("protected_hl_blur", "1.0", tk.END)
-        self.text.tag_remove("sel", "1.0", tk.END)
-        target = f"{line}.0"
-        self.text.mark_set("insert", target)
-        self.text.see(target)
-        self.text.focus_set()
-        self._redraw_gutter()
-        self._update_cursor_status()
-        return "break"
 
-    def _f2_next_line_start(self):
-        total_lines = int(self.text.index("end-1c").split(".")[0])
-        end_idx = self.text.index("end-1c")
-        all_selected = False
-        if self.protected_range:
-            p_start, p_end = self.protected_range
-            all_selected = (
-                self.text.compare(p_start, "<=", "1.0")
-                and self.text.compare(p_end, ">=", end_idx)
-            )
+    def _line_from_gutter_y(self, y):
+        idx = self.text.index(f"@5,{max(0, y)}")
+        return int(idx.split(".")[0])
 
-        idx = self.protected_range[0] if self.protected_range else self.text.index("insert")
-        cur_line = int(idx.split(".")[0])
-        self._clear_protected_highlight()
-
-        if all_selected:
-            self.text.edit_separator()
-            if self.text.get("1.0", "end-1c") != "":
-                self.text.insert("end-1c", "\n")
-            self.text.edit_separator()
-            new_total = int(self.text.index("end-1c").split(".")[0])
-            target = f"{new_total}.0"
-            self._on_content_changed()
-        elif cur_line < total_lines:
-            target = f"{cur_line + 1}.0"
+    def _on_gutter_click(self, event):
+        line_num = self._line_from_gutter_y(event.y)
+        if line_num in self.marked_lines:
+            self.marked_lines.remove(line_num)
         else:
-            self.text.edit_separator()
-            self.text.insert("end-1c", "\n")
-            self.text.edit_separator()
-            target = f"{cur_line + 1}.0"
-            self._on_content_changed()
-
-        self.text.mark_set("insert", target)
-        self.text.see(target)
-        self.text.focus_set()
+            self.marked_lines.add(line_num)
+            self.marker_anchor = line_num
         self._redraw_gutter()
-        self._update_cursor_status()
         return "break"
+
+    def _on_gutter_shift_click(self, event):
+        target = self._line_from_gutter_y(event.y)
+        anchor = self.marker_anchor or int(self.text.index("insert").split(".")[0])
+        lo, hi = sorted((anchor, target))
+        total_lines = int(self.text.index("end-1c").split(".")[0])
+        hi = min(hi, total_lines)
+        self.marked_lines.update(range(lo, hi + 1))
+        self.marker_anchor = target
+        self._redraw_gutter()
+        return "break"
+
+    def _toggle_marker_at_cursor(self):
+        line_num = int(self.text.index("insert").split(".")[0])
+        if line_num in self.marked_lines:
+            self.marked_lines.remove(line_num)
+        else:
+            self.marked_lines.add(line_num)
+            self.marker_anchor = line_num
+        self._redraw_gutter()
+
+    def _mark_range_to_cursor(self):
+        cur = int(self.text.index("insert").split(".")[0])
+        anchor = self.marker_anchor if self.marker_anchor else 1
+        lo, hi = sorted((anchor, cur))
+        total_lines = int(self.text.index("end-1c").split(".")[0])
+        self.marked_lines.update(range(max(1, lo), min(total_lines, hi) + 1))
+        self._redraw_gutter()
+
+    def keep_lines_up_to_cursor_and_mark_rest(self, end_line=5000):
+        cur = int(self.text.index("insert").split(".")[0])
+        total_lines = int(self.text.index("end-1c").split(".")[0])
+        start = min(cur + 1, total_lines)
+        stop = min(end_line, total_lines)
+        if start <= stop:
+            self.marked_lines.update(range(start, stop + 1))
+            self.marker_anchor = cur
+            self._redraw_gutter()
 
     def _refresh_marker_tags(self):
-        self.text.tag_remove("marked_line", "1.0", tk.END)
         total_lines = int(self.text.index("end-1c").split(".")[0])
         valid = {ln for ln in self.marked_lines if 1 <= ln <= total_lines}
-        for ln in valid:
-            self.text.tag_add("marked_line", f"{ln}.0", f"{ln}.end+1c")
         self.marked_lines = valid
+        prev = getattr(self, "_applied_marker_lines", set())
+        if valid == prev:
+            return
+        for ln in prev - valid:
+            self.text.tag_remove("marked_line", f"{ln}.0", f"{ln}.end+1c")
+        for ln in valid - prev:
+            self.text.tag_add("marked_line", f"{ln}.0", f"{ln}.end+1c")
+        self._applied_marker_lines = set(valid)
         self.text.tag_lower("marked_line")
+
+    def _redraw_gutter(self):
+        s = self.skin
+        self.gutter.delete("all")
+        total_lines = int(self.text.index("end-1c").split(".")[0])
+        first_visible = int(self.text.index("@0,0").split(".")[0])
+        last_visible = int(self.text.index(f"@0,{self.text.winfo_height()}").split(".")[0])
+        saved_len = len(self.saved_lines)
+        for line_num in range(first_visible, min(last_visible + 1, total_lines + 1)):
+            dline = self.text.dlineinfo(f"{line_num}.0")
+            if dline is None:
+                continue
+            y, h = dline[1], dline[3]
+            idx = line_num - 1
+            if idx >= saved_len or self.text.get(f"{line_num}.0", f"{line_num}.end") != self.saved_lines[idx]:
+                self.gutter.create_rectangle(0, y + 1, 3, y + h - 1, fill=s["accent"], outline="")
+            is_marked = line_num in self.marked_lines
+            if is_marked:
+                self.gutter.create_oval(7, y + h // 2 - 3, 13, y + h // 2 + 3, fill=s["accent"], outline="")
+            self.gutter.create_text(48, y + h // 2, text=str(line_num), anchor="e", fill=s["accent"] if is_marked else s["muted_fg"], font=self.gutter_font)
+        self._refresh_marker_tags()
 
     def _on_root_paste(self, event=None):
         if self.search_bar.winfo_ismapped() and event and event.widget is not self.text:
@@ -2591,7 +2659,7 @@ class AmelieNotepad:
                 target = min(saved_idx, len(self.search_matches) - 1)
                 self.current_match_idx = target
                 self._highlight_active_match()
-                self.search_count_lbl.config(text=f"{target + 1} / {len(self.search_matches)}")
+                self._update_search_counter_label()
         except Exception:
             pass
         return "break"
@@ -2679,6 +2747,7 @@ class AmelieNotepad:
             widget.destroy()
         self.search_matches = []
         self.current_match_idx = -1
+        self._search_capped = False
         if not self.search_bar.winfo_ismapped():
             return
         query = self.search_var.get()
@@ -2703,11 +2772,16 @@ class AmelieNotepad:
         if gen != self._search_gen:
             return
         count = len(self.search_matches)
-        suffix = "+" if capped or count >= max_matches else ""
+        self._search_capped = bool(capped or count >= max_matches)
+        suffix = "+" if self._search_capped else ""
         is_multi = count > 1 or bool(suffix)
-        self.search_count_lbl.config(
-            text=f"{count}{suffix} match" if count == 1 and not suffix else f"{count}{suffix} matches"
-        )
+        if count == 0:
+            self.search_count_lbl.config(text="0 matches")
+        elif count == 1 and not suffix:
+            self.search_count_lbl.config(text="1 match")
+        else:
+            cur = max(1, self.current_match_idx + 1)
+            self.search_count_lbl.config(text=f"{cur} / {count}{suffix} matches")
         if is_multi:
             self.text.tag_configure("search_hit", background="#ff2a85", foreground="#ffffff")
             self.text.tag_configure("search_active", background="#00f5d4", foreground="#050811")
@@ -2727,6 +2801,17 @@ class AmelieNotepad:
                 self.current_match_idx = 0
             self._highlight_active_match()
 
+    def _update_search_counter_label(self):
+        count = len(self.search_matches)
+        suffix = "+" if getattr(self, "_search_capped", False) else ""
+        if count == 0:
+            self.search_count_lbl.config(text="0 matches")
+        elif count == 1 and not suffix:
+            self.search_count_lbl.config(text="1 match")
+        else:
+            cur = (self.current_match_idx % count) + 1 if self.current_match_idx >= 0 else 1
+            self.search_count_lbl.config(text=f"{cur}/{count}{suffix}")
+
     def _highlight_active_match(self):
         self.text.tag_remove("search_active", "1.0", tk.END)
         if 0 <= self.current_match_idx < len(self.search_matches):
@@ -2740,7 +2825,8 @@ class AmelieNotepad:
                 self._clear_protected_highlight()
                 self.text.tag_add("search_active", pos, end_pos)
                 self.text.tag_raise("search_active")
-            self._redraw_gutter()
+            self._update_search_counter_label()
+            self._schedule_gutter_redraw()
 
     def next_match(self):
         if not self.search_matches and self.search_var.get().strip():
@@ -2826,6 +2912,23 @@ class AmelieNotepad:
         except Exception:
             pass
 
+    def _write_backup_text(self, content, tag="onsave"):
+        if not self.current_file:
+            return
+        try:
+            base = os.path.basename(self.current_file)
+            stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+            bak_path = os.path.join(self.backup_dir, f"{base}.{stamp}_{tag}.bak")
+            with open(bak_path, "w", encoding="utf-8") as dst:
+                dst.write(content)
+            for old_bak in sorted(glob.glob(os.path.join(self.backup_dir, "*.bak")), key=os.path.getmtime)[:-40]:
+                try:
+                    os.remove(old_bak)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
     def open_file_dialog(self):
         path = filedialog.askopenfilename(title="Open File", filetypes=[("All Files", "*.*"), ("Lua & Text Files", "*.lua *.toc *.txt *.xml")])
         if path:
@@ -2841,8 +2944,7 @@ class AmelieNotepad:
         self.save_file(silent=False)
 
     def load_file(self, filepath, skip_switch_save=False):
-        if not skip_switch_save and self.current_file and self._has_unsaved_changes():
-            self._create_backup("preswitch")
+        if self.current_file and self._has_unsaved_changes():
             self.save_file(silent=True)
         try:
             with open(filepath, "r", encoding="utf-8", errors="replace") as f:
@@ -2851,7 +2953,7 @@ class AmelieNotepad:
             messagebox.showerror("Open Error", f"Could not open file:\n{exc}")
             return
         self.current_file = os.path.abspath(filepath)
-        self._create_backup("onopen")
+        self._write_backup_text(content, "onopen")
         self.marked_lines.clear()
         self._clear_protected_highlight()
         self.hide_search()
@@ -2866,6 +2968,8 @@ class AmelieNotepad:
         self.text.see("1.0")
         self._redraw_gutter()
         self._update_cursor_status()
+        if self.bear_toggle_on and self.bear_img_mode in ("bear_gif", "bear2_gif") and not self._bear_gif_frames:
+            self.set_bear_image_mode(self.bear_img_mode)
 
     def restore_opened_version(self):
         if self.opened_text is None:
@@ -2905,11 +3009,13 @@ class AmelieNotepad:
             if not path:
                 return
             self.current_file = os.path.abspath(path)
-        self._create_backup("presave")
         try:
             content = self.text.get("1.0", "end-1c")
-            with open(self.current_file, "w", encoding="utf-8") as f:
+            os.makedirs(os.path.dirname(self.current_file), exist_ok=True)
+            with open(self.current_file, "w", encoding="utf-8", newline="") as f:
                 f.write(content)
+                f.flush()
+                os.fsync(f.fileno())
             self._set_saved_snapshot()
             self._update_title()
             self._redraw_gutter()
@@ -2918,18 +3024,107 @@ class AmelieNotepad:
                 self.top_hint.config(text="Saved & backed up ✓", fg=s["status_ok_fg"])
                 self.root.after(2200, lambda: self.top_hint.config(text="", fg=self.skin["muted_fg"]))
         except Exception as exc:
+            
+            try:
+                self.top_hint.config(text=f"Save failed: {exc}", fg=self.skin["accent"])
+            except Exception:
+                pass
             if not silent:
                 messagebox.showerror("Save Error", f"Could not save file:\n{exc}")
 
-    def _on_close(self):
+    def _on_exit_requested(self):
+        
+        if not self.current_file:
+            self.save_file(silent=False)
+            if not self.current_file:
+                return
+        elif self._has_unsaved_changes():
+          self.save_file(silent=True)
+
+        self._on_close()
+
+    def _build_tray_image(self):
+        if HAS_PIL:
+            for p in (
+                os.path.join(self.res_dir, "AmelieNotepad.png"),
+                os.path.join(self.app_dir, "AmelieNotepad.png"),
+                os.path.join(self.app_dir, "dist", "AmelieNotepad.png"),
+            ):
+                if os.path.isfile(p):
+                    try:
+                        return Image.open(p).convert("RGBA")
+                    except Exception:
+                        pass
+            return Image.new("RGBA", (64, 64), (192, 77, 255, 255))
+        return None
+
+    def _start_tray_icon(self):
+        if self._tray_icon is not None and self._tray_thread is not None and self._tray_thread.is_alive():
+            return
+        try:
+            import pystray
+        except Exception:
+            return
+        img = self._build_tray_image()
+        if img is None:
+            return
+
+        def _show(_icon=None, _item=None):
+            print("[TRAY] Open clicked", flush=True)
+            try:
+                self.root.after(0, self._bring_to_front)
+            except Exception:
+                forward_to_existing_instance("__FOCUS__")
+
+        def _quit(_icon=None, _item=None):
+            self.root.after(0, self._force_quit_from_tray)
+
+        menu = pystray.Menu(
+            pystray.MenuItem("Open AmelieNotepad", _show, default=True),
+            pystray.MenuItem("Save & Quit", _quit),
+        )
+        self._tray_icon = pystray.Icon("AmelieNotepad", img, "AmelieNotepad", menu)
+        self._tray_thread = threading.Thread(target=self._tray_icon.run, daemon=True)
+        self._tray_thread.start()
+
+    def _stop_tray_icon(self):
+        icon = self._tray_icon
+        self._tray_icon = None
+        if icon is not None:
+            try:
+                icon.stop()
+            except Exception:
+                pass
+
+    def _force_quit_from_tray(self):
+        self._stop_tray_icon()
+        self._on_close(allow_destroy=True)
+
+    def _on_close(self, allow_destroy=False):
         try:
             self.root.update_idletasks()
-            geometry = self.root.geometry()
-            if geometry and "x" in geometry:
-                self.settings["window_geometry"] = geometry
             self._save_settings()
         except Exception:
             pass
+        if self.current_file and self._has_unsaved_changes():
+            self.save_file(silent=True)
+
+        if not allow_destroy and (
+            self._tray_icon is None
+            or self._tray_thread is None
+            or not self._tray_thread.is_alive()
+        ):
+            self._tray_icon = None
+            self._tray_thread = None
+            self._start_tray_icon()
+
+        
+        if not allow_destroy and self._tray_icon is not None:
+            self.hide_search(restore_text_focus=False, clear_tags=False)
+            self.hide_goto(restore_text_focus=False)
+            self.root.withdraw()
+            return
+
         self._stop_drag_scroll()
         if getattr(self, "_search_debounce_job", None) is not None:
             try:
@@ -2943,9 +3138,7 @@ class AmelieNotepad:
             except Exception:
                 pass
         self._stop_bear_gif()
-        if self.current_file and self._has_unsaved_changes():
-            self._create_backup("presave")
-            self.save_file(silent=True)
+        self._stop_tray_icon()
         self.root.destroy()
 
     def _start_ipc_server(self):
@@ -2967,15 +3160,34 @@ class AmelieNotepad:
         threading.Thread(target=server_loop, daemon=True).start()
 
     def _bring_to_front(self):
-        try:
-            if self.root.state() == "iconic":
+        def _restore():
+            try:
                 self.root.deiconify()
-        except Exception:
-            pass
-        self.root.lift()
-        self.root.focus_force()
-        if self.always_on_top:
-            self._set_win32_topmost(True)
+                self.root.state("normal")
+                self.root.lift()
+                if self.always_on_top:
+                    self.root.attributes("-topmost", True)
+                    self._set_win32_topmost(True)
+                self._sync_bg_canvas()
+                if self.bear_toggle_on:
+                    if self.bear_img_mode in ("bear_gif", "bear2_gif") and self._bear_gif_frames:
+                        self.floating_bear.configure(
+                            image=self._bear_gif_frames[self._bear_gif_index],
+                            text="",
+                        )
+                        self.floating_bear.place(relx=1.0, x=-34, y=10, anchor="ne")
+                        self.floating_bear.lift()
+                        if self._bear_gif_job is None and len(self._bear_gif_frames) > 1:
+                            delay = self._bear_gif_delays[self._bear_gif_index] if self._bear_gif_delays else 90
+                            self._bear_gif_job = self.root.after(delay, self._tick_bear_gif)
+                    elif self.bear_img_mode in ("bear_gif", "bear2_gif"):
+                        self.set_bear_image_mode(self.bear_img_mode)
+                self._redraw_gutter()
+                self._force_win32_text_focus()
+            except Exception as exc:
+                print(f"[TRAY] restore error: {exc}", flush=True)
+
+        self.root.after(0, _restore)
 
     def _handle_ipc_message(self, payload):
         self._bring_to_front()
