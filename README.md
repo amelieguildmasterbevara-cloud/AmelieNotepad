@@ -2,7 +2,7 @@
 
 # AmelieNotepad
 
-An ultra-lightweight (~30 MB RAM) custom code and text editor CTRL-C and CTRL-V friendly all in purpose braindead slave to AI text editor. Floating bear trigger, skin-driven scrollbars, custom protected highlights, and exact fast copy paste rule setlist. v200+ (Allrounder it's polished)
+An ultra-lightweight (~30 MB RAM) custom code and text editor CTRL-C and CTRL-V friendly all in purpose braindead slave to AI text editor. Floating bear trigger, skin-driven scrollbars, custom protected highlights, and exact fast copy paste rule setlist. v200+ — Allrounder, polished
 - Fast copy-paste workflow: Built for rapid AI-prompt/code round-trips (Ctrl+C, Ctrl+V, paste-replace, and safe clipboard handling) — pretty much from my testing I can copy or delete whatever AI tells me and don't have to think about it.
 - Minimizing the program or opening a new file saves the files as well as closing.
 
