@@ -1,12 +1,12 @@
 ![The Notepad](https://github.com/amelieguildmasterbevara-cloud/AmelieNotepad/blob/main/Screenshot%202026-12-26%20113254.png)
 
-# AmelieNotepad
+# [AmelieNotepad](https://github.com/amelieguildmasterbevara-cloud/AmelieNotepad)
 
-An custom code and text editor CTRL-C and CTRL-V friendly all in purpose braindead slave to AI text editor. Floating bear trigger, skin-driven scrollbars, custom protected highlights, and exact fast copy paste rule setlist. v200+ — Allrounder, polished
-- Fast copy-paste workflow: Built for rapid AI-prompt/code round-trips (Ctrl+C, Ctrl+V, paste-replace, and safe clipboard handling) — pretty much from my testing I can copy or delete whatever AI tells me and don't have to think about it.
-- Minimizing the program or opening a new file saves the files as well as closing. Putting row markers btw you can jump to them by F2 or Shift F2 then locking the file lets you jump through your row markers on a locked file. 
-- You can get a minigame if you Ctrl-S the file; you can guess which rows mark up or try go for the jackpot.
+[A custom code and text editor](https://github.com/amelieguildmasterbevara-cloud/AmelieNotepad) [CTRL-C and CTRL-V friendly](https://github.com/amelieguildmasterbevara-cloud/AmelieNotepad) [all in purpose braindead slave to AI text editor.](https://github.com/amelieguildmasterbevara-cloud/AmelieNotepad) [Floating bear trigger,](https://github.com/amelieguildmasterbevara-cloud/AmelieNotepad) [skin-driven scrollbars,](https://github.com/amelieguildmasterbevara-cloud/AmelieNotepad) [custom protected highlights,](https://github.com/amelieguildmasterbevara-cloud/AmelieNotepad) [and exact fast copy paste rule setlist.](https://github.com/amelieguildmasterbevara-cloud/AmelieNotepad) [v200+ — Allrounder, polished](https://github.com/amelieguildmasterbevara-cloud/AmelieNotepad)
+- [Fast copy-paste workflow:](https://github.com/amelieguildmasterbevara-cloud/AmelieNotepad) [Built for rapid AI-prompt/code round-trips (Ctrl+C, Ctrl+V, paste-replace, and safe clipboard handling)](https://github.com/amelieguildmasterbevara-cloud/AmelieNotepad) — [pretty much from my testing I can copy or delete whatever AI tells me and don't have to think about it.](https://github.com/amelieguildmasterbevara-cloud/AmelieNotepad)
+- [Minimizing the program or opening a new file saves the files as well as closing.](https://github.com/amelieguildmasterbevara-cloud/AmelieNotepad) [Putting row markers btw you can jump to them by F2 or Shift F2 then locking the file lets you jump through your row markers on a locked file.](https://github.com/amelieguildmasterbevara-cloud/AmelieNotepad)
+- [You can get a minigame if you Ctrl-S the file; you can guess which rows mark up or try go for the jackpot.](https://github.com/amelieguildmasterbevara-cloud/AmelieNotepad)
 ---
-Disclaimer: Not trying to be a bloated IDE
+[Disclaimer: Not trying to be a bloated IDE](https://github.com/amelieguildmasterbevara-cloud/AmelieNotepad)
 
-> - Windows Setup step: Download any gif online and name it `Bear.gif or bear.gif`. Create an Exe file. Type `shell:startup` in Explorer and add a shortcut of the exe in there. Create your favorite I need to read this book and name it README.md and place it in the folder. You're done.
+> - [Windows Setup step:](https://github.com/amelieguildmasterbevara-cloud/AmelieNotepad) [Download any gif online and name it `Bear.gif or bear.gif`.](https://github.com/amelieguildmasterbevara-cloud/AmelieNotepad) [Create an Exe file.](https://github.com/amelieguildmasterbevara-cloud/AmelieNotepad) [Type `shell:startup` in Explorer and add a shortcut of the exe in there.](https://github.com/amelieguildmasterbevara-cloud/AmelieNotepad) [Create your favorite I need to read this book and name it README.md and place it in the folder. You're done.](https://github.com/amelieguildmasterbevara-cloud/AmelieNotepad)
