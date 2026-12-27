@@ -7,13 +7,13 @@ import socket
 import threading
 import datetime
 import time
+import random
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
 APP_PORT = 47891
 DEFAULT_SKIN = "neon_violet_grid"
 OPACITY_STEPS = (0.60, 0.72, 0.82, 0.90, 1.0)
-
 
 SKINS = {
     "neon_violet_grid": {
@@ -239,6 +239,7 @@ SKINS = {
         "ui_font_bold": ("Segoe UI", 9, "bold"),
         "line_spacing": 2,
         "frame_thickness": 2,
+
     },
 }
 
@@ -404,10 +405,13 @@ class AmelieNotepad:
         if self.current_skin_key not in SKINS:
             self.current_skin_key = DEFAULT_SKIN
         default_alpha = SKINS[self.current_skin_key].get("alpha", 0.85)
-        try:
-            self.opacity = max(0.25, min(1.0, float(self.settings.get("opacity", default_alpha))))
-        except (TypeError, ValueError):
+        if self.current_skin_key == "glass_veil":
             self.opacity = default_alpha
+        else:
+            try:
+                self.opacity = max(0.25, min(1.0, float(self.settings.get("opacity", default_alpha))))
+            except (TypeError, ValueError):
+                self.opacity = default_alpha
         self.always_on_top = bool(self.settings.get("always_on_top", True))
         self.bear_toggle_on = bool(self.settings.get("bear_toggle_on", False))
         self.bear_img_mode = self.settings.get("bear_img_mode", "bear_gif")  # "bear_gif", "eye"
@@ -469,15 +473,21 @@ class AmelieNotepad:
 
         self.root.title("AmelieNotepad")
         self._geom_save_job = None
-        saved_geom = self._sanitize_geometry(self.settings.get("window_geometry", "569x640"))
+        raw_geom = self.settings.get("window_geometry", "569x640")
+        saved_geom = self._sanitize_geometry(raw_geom)
+        size_only = saved_geom.split("+")[0]
+        w_s, h_s = size_only.lower().split("x", 1)
+        if int(w_s) > 1200 or int(h_s) > 1000:
+            saved_geom = "569x640"
         self.root.geometry(saved_geom)
         self.root.minsize(370, 440)
         self.root.update_idletasks()
         self._enable_resizable_taskbar_window()
+        self.root.geometry(saved_geom)
 
         self._apply_window_icons()
         self._build_ui()
-        self._apply_skin(self.current_skin_key, save=False, use_skin_alpha=False)
+        self._apply_skin(self.current_skin_key, save=False, use_skin_alpha=True)
         # Shell mode removed
         self._apply_topmost(self.always_on_top, save=False)
         self._bind_events()
@@ -511,7 +521,7 @@ class AmelieNotepad:
         return {}
 
     def _sanitize_geometry(self, geom_str):
-        default_w, default_h = 569, 640
+        default_w, default_h = 370, 440
         try:
             size_part = geom_str.split("+")[0]
             w_s, h_s = size_part.lower().split("x", 1)
@@ -947,7 +957,7 @@ class AmelieNotepad:
         for seq in ("<ButtonPress-1>", "<ButtonRelease-1>", "<B1-Motion>"):
             self.floating_bear.bind(seq, self._focus_editor_only)
         self.floating_bear.bind("<Double-Button-1>", lambda e: (self._open_search_bar_internal(), "break")[1])
-        self.floating_bear.bind("<Triple-Button-1>", lambda e: (self.open_markdown_viewer(), "break")[1])
+        self._md_viewer_win = None
         self.floating_bear.bind("<Button-3>", lambda e: (self.cycle_bear_image(), "break")[1])
 
         if self.bear_toggle_on:
@@ -1659,7 +1669,8 @@ class AmelieNotepad:
         self.text.bind("<KeyPress>", self._on_text_key_press)
         self.text.bind("<KeyRelease>", self._on_text_key_release)
         self.text.bind("<Configure>", lambda e: self._redraw_gutter())
-        self.text.bind("<MouseWheel>", lambda e: self.root.after_idle(self._redraw_gutter))
+        self.text.bind("<MouseWheel>", self._on_text_mousewheel)
+        self.gutter.bind("<MouseWheel>", self._on_text_mousewheel)
         self.gutter.bind("<Button-1>", self._on_gutter_click)
         self.gutter.bind("<Shift-Button-1>", self._on_gutter_shift_click)
         self.root.bind("<Control-m>", lambda e: (self._toggle_marker_at_cursor(), "break")[1])
@@ -1831,7 +1842,13 @@ class AmelieNotepad:
         if cur_idx == getattr(self, "_last_drag_idx", None):
             return
         self._last_drag_idx = cur_idx
-        self.text.mark_set("insert", cur_idx)
+        if self.text.compare(self.drag_anchor, "<", cur_idx):
+            caret_idx = cur_idx
+        elif self.text.compare(cur_idx, "<", self.drag_anchor):
+            caret_idx = self.drag_anchor
+        else:
+            caret_idx = cur_idx
+        self.text.mark_set("insert", caret_idx)
         if getattr(self, "_drag_cleared_protected", False) is False:
             self.text.tag_remove("protected_hl", "1.0", tk.END)
             self._drag_cleared_protected = True
@@ -2018,12 +2035,15 @@ class AmelieNotepad:
         self._drag_cleared_protected = False
 
         if prev_start and prev_end and self.text.compare(prev_start, "!=", prev_end):
-            self._apply_protected_range(prev_start, prev_end)
+            lo, hi = (prev_start, prev_end) if self.text.compare(prev_start, "<", prev_end) else (prev_end, prev_start)
+            self._apply_protected_range(lo, hi)
+            self.text.mark_set("insert", hi)
         else:
             try:
                 sel_start, sel_end = self.text.index("sel.first"), self.text.index("sel.last")
                 if sel_start != sel_end:
                     self._apply_protected_range(sel_start, sel_end)
+                    self.text.mark_set("insert", sel_end)
             except tk.TclError:
                 pass
         self._update_cursor_status()
@@ -2537,6 +2557,19 @@ class AmelieNotepad:
         self.text.yview(*args)
         self._schedule_gutter_redraw()
 
+    def _on_text_mousewheel(self, event):
+        delta = getattr(event, "delta", 0)
+        if not delta:
+            return "break"
+        exact_units = (-delta / 120.0) * 3.0 * (4.0 / 3.0)
+        carry = getattr(self, "_wheel_carry", 0.0) + exact_units
+        steps = int(carry)
+        self._wheel_carry = carry - steps
+        if steps:
+            self.text.yview_scroll(steps, "units")
+        self.root.after_idle(self._redraw_gutter)
+        return "break"
+
     def _on_jump_marked_next(self, _event=None):
         if self.root.focus_displayof() is None:
             return
@@ -2753,147 +2786,6 @@ class AmelieNotepad:
         self._open_search_bar_internal()
         return "break"
 
-    def open_markdown_viewer(self):
-        s = self.skin
-        raw = self.text.get("1.0", "end-1c")
-        title_name = os.path.basename(self.current_file) if self.current_file else "Untitled"
-
-        existing = getattr(self, "_md_viewer_win", None)
-        if existing is not None:
-            try:
-                if existing.winfo_exists():
-                    existing.lift()
-                    existing.focus_force()
-                    return
-            except Exception:
-                pass
-
-        win = tk.Toplevel(self.root)
-        self._md_viewer_win = win
-        def _on_md_close():
-            if getattr(self, "_md_viewer_win", None) is win:
-                self._md_viewer_win = None
-            try:
-                win.destroy()
-            except Exception:
-                pass
-        win.protocol("WM_DELETE_WINDOW", _on_md_close)
-        win.title(f"Markdown Preview \u2014 {title_name}")
-        win.geometry("680x560")
-        win.overrideredirect(True)
-        win.configure(bg=s["bg_main"])
-        if self.always_on_top:
-            win.attributes("-topmost", True)
-        try:
-            win.attributes("-alpha", self.opacity)
-        except Exception:
-            pass
-
-        top = tk.Frame(win, bg=s["bg_panel"], height=32)
-        top.pack(side=tk.TOP, fill=tk.X)
-        md_lbl = tk.Label(
-            top,
-            text=f"MD VIEWER // {title_name}",
-            bg=s["bg_panel"],
-            fg=s["accent"],
-            font=self.ui_font_bold,
-            cursor="fleur",
-        )
-        md_lbl.pack(side=tk.LEFT, padx=10, pady=6)
-
-        md_drag = {"x": 0, "y": 0}
-        def _md_drag_start(e):
-            md_drag["x"] = e.x_root - win.winfo_x()
-            md_drag["y"] = e.y_root - win.winfo_y()
-        def _md_drag_move(e):
-            win.geometry(f"+{e.x_root - md_drag['x']}+{e.y_root - md_drag['y']}")
-        for w in (top, md_lbl):
-            w.bind("<ButtonPress-1>", _md_drag_start)
-            w.bind("<B1-Motion>", _md_drag_move)
-
-        tk.Button(
-            top,
-            text="\u2715",
-            command=_on_md_close,
-            bg=s["bg_panel"],
-            fg=s["title_fg"],
-            activebackground=s["bg_input"],
-            activeforeground=s["accent"],
-            bd=0,
-            padx=10,
-            font=self.ui_font_bold,
-            cursor="hand2",
-        ).pack(side=tk.RIGHT)
-
-        viewer = tk.Text(
-            win,
-            bg=s["bg_main"],
-            fg=s["text_fg"],
-            font=self.editor_font,
-            wrap=tk.WORD,
-            bd=0,
-            padx=16,
-            pady=12,
-            spacing1=4,
-            spacing3=4,
-            cursor="arrow",
-        )
-        viewer.pack(fill=tk.BOTH, expand=True)
-
-        base_family = self.editor_font[0]
-        base_size = self.editor_font[1] if len(self.editor_font) > 1 else 12
-        viewer.tag_configure("h1", font=(base_family, base_size + 8, "bold"), foreground=s["accent"], spacing1=10, spacing3=6)
-        viewer.tag_configure("h2", font=(base_family, base_size + 5, "bold"), foreground=s["title_fg"], spacing1=8, spacing3=4)
-        viewer.tag_configure("h3", font=(base_family, base_size + 2, "bold"), foreground=s["accent"], spacing1=6, spacing3=3)
-        viewer.tag_configure("bold", font=(base_family, base_size, "bold"), foreground=s["title_fg"])
-        viewer.tag_configure("italic", font=(base_family, base_size, "italic"))
-        viewer.tag_configure("code_inline", background=s["bg_input"], foreground=s["status_ok_fg"])
-        viewer.tag_configure("code_block", background=s["bg_panel"], foreground=s["status_ok_fg"], lmargin1=16, lmargin2=16)
-        viewer.tag_configure("quote", background=s["bg_panel"], foreground=s["muted_fg"], lmargin1=14, lmargin2=14)
-        viewer.tag_configure("bullet", lmargin1=18, lmargin2=32)
-
-        def _insert_inline(line_str, extra_tags=()):
-            token_re = re.compile(r"(`[^`]+`|\*\*[^*]+\*\*|\*[^*\n]+\*)")
-            pos = 0
-            for m in token_re.finditer(line_str):
-                if m.start() > pos:
-                    viewer.insert(tk.END, line_str[pos:m.start()], extra_tags)
-                tok = m.group(0)
-                if tok.startswith("`"):
-                    viewer.insert(tk.END, tok[1:-1], extra_tags + ("code_inline",))
-                elif tok.startswith("**"):
-                    viewer.insert(tk.END, tok[2:-2], extra_tags + ("bold",))
-                else:
-                    viewer.insert(tk.END, tok[1:-1], extra_tags + ("italic",))
-                pos = m.end()
-            if pos < len(line_str):
-                viewer.insert(tk.END, line_str[pos:], extra_tags)
-            viewer.insert(tk.END, "\n", extra_tags)
-
-        in_code = False
-        for line in raw.splitlines():
-            stripped = line.lstrip()
-            if stripped.startswith("```"):
-                in_code = not in_code
-                continue
-            if in_code:
-                viewer.insert(tk.END, line + "\n", ("code_block",))
-            elif line.startswith("### "):
-                viewer.insert(tk.END, line[4:] + "\n", ("h3",))
-            elif line.startswith("## "):
-                viewer.insert(tk.END, line[3:] + "\n", ("h2",))
-            elif line.startswith("# "):
-                viewer.insert(tk.END, line[2:] + "\n", ("h1",))
-            elif stripped.startswith("> "):
-                _insert_inline(stripped[2:], ("quote",))
-            elif re.match(r"^[-*+]\s+", stripped):
-                bullet_text = re.sub(r"^[-*+]\s+", "\u2022 ", stripped)
-                _insert_inline(bullet_text, ("bullet",))
-            else:
-                _insert_inline(line)
-
-        viewer.configure(state=tk.DISABLED)
-        win.bind("<Escape>", lambda _e: _on_md_close())
 
     def _focus_editor_only(self, _event=None):
         self._focus_lost_at = 0.0
@@ -3540,9 +3432,7 @@ class AmelieNotepad:
             self._update_title()
             self._redraw_gutter()
             if not silent:
-                if changed_ranges:
-                    self.text.see(changed_ranges[0][0])
-                self._flash_save_hint(remaining=8, flash_ranges=changed_ranges or None)
+                self._flash_save_hint(remaining=4, flash_ranges=changed_ranges or None)
         except Exception as exc:
             if not silent:
                 messagebox.showerror("Save Error", f"Could not save file:\n{exc}")
@@ -3565,8 +3455,9 @@ class AmelieNotepad:
         if not flash_ranges:
             flash_ranges = self._get_manipulated_ranges()
             if not flash_ranges:
-                cur_line = int(self.text.index("insert").split(".")[0])
-                flash_ranges = [(f"{cur_line}.0", f"{cur_line}.end")]
+                total_lines = int(self.text.index("end-1c").split(".")[0])
+                picks = random.sample(range(1, total_lines + 1), k=min(3, total_lines))
+                flash_ranges = [(f"{ln}.0", f"{ln}.end") for ln in picks]
 
         if remaining <= 0:
             self.text.tag_remove(tag, "1.0", tk.END)
