@@ -82,7 +82,7 @@ SKINS = {
     },
     "glass_veil": {
         "label": "Glass Veil",
-        "alpha": 0.64,
+        "alpha": 1.0,
         "bg_main": "#0b0c10",
         "bg_panel": "#12141b",
         "bg_input": "#1a1d27",
