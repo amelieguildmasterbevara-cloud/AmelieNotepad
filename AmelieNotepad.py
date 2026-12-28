@@ -3244,16 +3244,17 @@ class AmelieNotepad:
         self._redraw_gutter()
 
 
-    def _stop_bear_gif(self):
+    def _stop_bear_gif(self, clear_cache=False):
         if self._bear_gif_job is not None:
             try:
                 self.root.after_cancel(self._bear_gif_job)
             except Exception:
                 pass
             self._bear_gif_job = None
-        self._bear_gif_frames = []
-        self._bear_gif_delays = []
-        self._bear_gif_index = 0
+        if clear_cache:
+            self._bear_gif_frames = []
+            self._bear_gif_delays = []
+            self._bear_gif_index = 0
 
     def _find_asset(self, filenames):
         for filename in filenames:
@@ -3302,15 +3303,17 @@ class AmelieNotepad:
 
     def _tick_bear_gif(self):
         self._bear_gif_job = None
-        if not self._bear_gif_frames or not self.bear_toggle_on:
+        if not self._bear_gif_frames:
             return
         self._bear_gif_index = (self._bear_gif_index + 1) % len(self._bear_gif_frames)
-        try:
-            self.floating_bear.configure(image=self._bear_gif_frames[self._bear_gif_index], text="")
-        except Exception:
-            return
+        if self.bear_toggle_on:
+            try:
+                self.floating_bear.configure(image=self._bear_gif_frames[self._bear_gif_index], text="")
+            except Exception:
+                return
         delay = self._bear_gif_delays[self._bear_gif_index] if self._bear_gif_delays else 90
-        self._bear_gif_job = self.root.after(delay, self._tick_bear_gif)
+        if len(self._bear_gif_frames) > 1:
+            self._bear_gif_job = self.root.after(delay, self._tick_bear_gif)
 
     def _load_bear_image(self):
         self._stop_bear_gif()
@@ -3387,10 +3390,19 @@ class AmelieNotepad:
         self.bear_toggle_on = not self.bear_toggle_on
         if self.bear_toggle_on:
             self.bear_toggle_btn.configure(text="Bear: ON")
-            self.set_bear_image_mode(self.bear_img_mode)
+            if self._bear_gif_frames:
+                frame = self._bear_gif_frames[self._bear_gif_index % len(self._bear_gif_frames)]
+                self._bear_btn_icon = frame
+                self.floating_bear.configure(image=frame, text="", width=0, height=0)
+                self.floating_bear.place(relx=1.0, x=-34, y=10, anchor="ne")
+                self.floating_bear.lift()
+                if self._bear_gif_job is None and len(self._bear_gif_frames) > 1:
+                    delay = self._bear_gif_delays[self._bear_gif_index] if self._bear_gif_delays else 90
+                    self._bear_gif_job = self.root.after(delay, self._tick_bear_gif)
+            else:
+                self.set_bear_image_mode(self.bear_img_mode)
         else:
             self.bear_toggle_btn.configure(text="Bear: OFF")
-            self._stop_bear_gif()
             self.floating_bear.place_forget()
         self._save_settings()
 
