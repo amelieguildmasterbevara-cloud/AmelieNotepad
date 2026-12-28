@@ -471,6 +471,7 @@ class AmelieNotepad:
         self._bear_breadcrumb_job = None
         self._bear_breadcrumb_phase = False
         self._cube_state = "idle"
+        self._tab_highlight_on = True
         self._cube_slots = {
             "cube1": {"tabs": [], "active": None, "protected": None, "yview": 0.0, "insert": "1.0", "spawned": False},
             "cube2": {"tabs": [], "active": None, "protected": None, "yview": 0.0, "insert": "1.0", "spawned": False},
@@ -891,13 +892,13 @@ class AmelieNotepad:
             for p in self._cube_tab_paths(active_cube)
             if p
         }
+        owners = getattr(self, "_cube_owners", {})
         for i, tab in enumerate(self.doc_tabs):
             tab_path = tab.get("path")
             tab_norm = os.path.normcase(os.path.abspath(tab_path)) if tab_path else ""
             raw_label = os.path.basename(tab_path) if tab_path else "Untitled"
             label = self._shorten_filename(raw_label, max_len=33)
             active = (i == self.active_tab_idx)
-            owners = getattr(self, "_cube_owners", {})
             tab_cube = tab.get("cube") or owners.get(tab_norm, "cube1")
             in_cube = (tab_cube == active_cube) if tab_path else (active_cube == "cube1")
             highlight_active = in_cube and getattr(self, "_tab_highlight_on", True)
@@ -1672,6 +1673,9 @@ class AmelieNotepad:
             self.root.lift()
             if self.protected_range:
                 self.root.after_idle(self._reapply_protected_highlight)
+            self._refresh_cube_indicator_styles()
+            if getattr(self, "tab_bar", None) is not None and self.tab_bar.winfo_exists():
+                self._rebuild_tab_bar()
 
     def _flash_activation_target(self, duration_ms=260):
         return
@@ -1911,6 +1915,7 @@ class AmelieNotepad:
             btn.configure(bg=s["bg_panel"], fg=s["title_fg"], activebackground=s["bg_input"], activeforeground=s["accent"], font=self.ui_font_bold)
 
         self.top_bar.configure(bg=s["bg_panel"])
+        self._tab_highlight_on = True
         if (getattr(self, "multi_file_mode", False) or getattr(self, "_multifile_armed", False)) and getattr(self, "tab_bar", None) is not None:
             self._rebuild_tab_bar()
         if hasattr(self, "_sync_cube2_row"):
