@@ -414,7 +414,7 @@ class AmelieNotepad:
                 self.opacity = default_alpha
         self.always_on_top = bool(self.settings.get("always_on_top", True))
         self.bear_toggle_on = bool(self.settings.get("bear_toggle_on", False))
-        self.bear_img_mode = self.settings.get("bear_img_mode", "bear_gif")  # "bear_gif", "eye"
+        self.bear_img_mode = "bear_gif"
         self.locked_files = {
             self._lock_key(p)
             for p in self.settings.get("locked_files", [])
@@ -465,6 +465,21 @@ class AmelieNotepad:
         self._win_drag_origin = None
         self._resize_origin = None
         self._md_viewer_win = None
+        self._last_click_return = None
+        self._bear_return_target = None
+        self._bear_breadcrumb_pos = None
+        self._bear_breadcrumb_job = None
+        self._bear_breadcrumb_phase = False
+        self._cube_state = "idle"
+        self._cube_slots = {
+            "cube1": {"tabs": [], "active": None, "protected": None, "yview": 0.0, "insert": "1.0", "spawned": False},
+            "cube2": {"tabs": [], "active": None, "protected": None, "yview": 0.0, "insert": "1.0", "spawned": False},
+        }
+        self._active_cube = "cube1"
+        self.doc_tabs = []
+        self.active_tab_idx = -1
+        self.multi_file_mode = False
+        self.tab_bar = None
 
         skin = self.skin
         self.editor_font = skin["editor_font"]
@@ -507,6 +522,8 @@ class AmelieNotepad:
                 self._update_title()
                 self._redraw_gutter()
                 self._update_cursor_status()
+        self._snapshot_current_tab()
+        self._sync_multifile_visibility()
 
     @property
     def skin(self):
@@ -690,12 +707,397 @@ class AmelieNotepad:
         except Exception:
             return self.root.winfo_id()
 
+    def _ensure_bear_card(self):
+        s = self.skin
+        if getattr(self, "_bear_card", None) is not None and self._bear_card.winfo_exists():
+            return self._bear_card
+        card = tk.Toplevel(self.root)
+        card.withdraw()
+        card.overrideredirect(True)
+        card.configure(bg=s["border"])
+        if self.always_on_top:
+            card.attributes("-topmost", True)
+        try:
+            card.attributes("-alpha", min(1.0, max(0.82, self.opacity)))
+        except Exception:
+            pass
+        inner = tk.Frame(card, bg=s["bg_panel"], padx=10, pady=8)
+        inner.pack(fill=tk.BOTH, expand=True, padx=1, pady=1)
+        title = tk.Label(inner, text="Bear.gif", bg=s["bg_panel"], fg=s["title_fg"], font=self.ui_font_bold, anchor="w")
+        title.pack(fill=tk.X)
+        mode_txt = "Search / Locked" if self.file_locked else "Search / Ready"
+        sub = tk.Label(inner, text=mode_txt, bg=s["bg_panel"], fg=s["muted_fg"], font=self.ui_font, anchor="w")
+        sub.pack(fill=tk.X)
+        card._inner = inner
+        card._title = title
+        card._sub = sub
+        self._bear_card = card
+        return card
+
+    def _show_bear_card(self, _event=None):
+        return
+        card = self._ensure_bear_card()
+        s = self.skin
+        card.configure(bg=s["border"])
+        card._inner.configure(bg=s["bg_panel"])
+        card._title.configure(bg=s["bg_panel"], fg=s["title_fg"], font=self.ui_font_bold)
+        card._sub.configure(
+            text="Search / Locked" if self.file_locked else "Search / Ready",
+            bg=s["bg_panel"],
+            fg=s["accent"] if self.file_locked else s["muted_fg"],
+            font=self.ui_font,
+        )
+        card.update_idletasks()
+        x = self.floating_bear.winfo_rootx() - card.winfo_reqwidth() - 8
+        y = self.floating_bear.winfo_rooty() + (self.floating_bear.winfo_height() // 2) - (card.winfo_reqheight() // 2)
+        card.geometry(f"+{max(0, x)}+{max(0, y)}")
+        card.deiconify()
+
+    def _hide_bear_card(self, _event=None):
+        card = getattr(self, "_bear_card", None)
+        if card is not None:
+            try:
+                if card.winfo_exists():
+                    card.withdraw()
+            except Exception:
+                pass
+    def _init_multifile_state(self):
+        if not hasattr(self, "doc_tabs"):
+            self.doc_tabs = []
+            self.active_tab_idx = -1
+            self.multi_file_mode = False
+            self.tab_bar = None
+
+    def _ensure_tab_bar(self):
+        s = self.skin
+        if getattr(self, "tab_bar", None) is not None and self.tab_bar.winfo_exists():
+            self.tab_bar.configure(bg=s["bg_panel"])
+            return
+        self.tab_bar = tk.Frame(self.outer_frame, bg=s["bg_panel"], height=28)
+        self.tab_bar.pack_propagate(False)
+        self.multifile_box = tk.Label(
+            self.tab_bar,
+            text="",
+            width=18,
+            anchor="center",
+            bg=s["bg_input"],
+            fg=s["accent"],
+            padx=8,
+            pady=2,
+            font=self.ui_font_bold,
+        )
+
+    def _cube_tab_paths(self, cube_name):
+        owners = getattr(self, "_cube_owners", {})
+        tab_paths = [t.get("path") for t in getattr(self, "doc_tabs", []) if t.get("path")]
+        owned = set()
+        for tab in getattr(self, "doc_tabs", []):
+            p = tab.get("path")
+            if not p:
+                continue
+            tab_cube = tab.get("cube") or owners.get(os.path.normcase(os.path.abspath(p)), "cube1")
+            if tab_cube == cube_name:
+                owned.add(p)
+        if owned:
+            return owned
+        slot = self._cube_slots.get(cube_name, {})
+        return {p for p in (slot.get("tabs") or []) if isinstance(p, str) and p}
+
+    def _refresh_cube_indicator_styles(self):
+        s = self.skin
+        active_cube = getattr(self, "_active_cube", "cube1")
+        for cube_name, btn in (("cube1", getattr(self, "cube1_btn", None)), ("cube2", getattr(self, "cube2_btn", None))):
+            if btn is None or not btn.winfo_exists():
+                continue
+            is_active = active_cube == cube_name
+            btn.configure(
+                bg=s["highlight_bg"] if is_active else s["bg_panel"],
+                fg=s["highlight_fg"] if is_active else s["muted_fg"],
+                font=self.ui_font_bold,
+            )
+
+    def _switch_cube_indicator(self, cube_name):
+        if cube_name not in ("cube1", "cube2"):
+            return
+        self._active_cube = cube_name
+        slot = self._cube_slots.setdefault(cube_name, {})
+        slot["spawned"] = True
+        self._cube_state = "cube2_active" if cube_name == "cube2" else "cube1_multi"
+        self._refresh_cube_indicator_styles()
+        self._rebuild_tab_bar()
+
+    def _snapshot_current_tab(self):
+        self._init_multifile_state()
+        existing_cube = None
+        if 0 <= self.active_tab_idx < len(self.doc_tabs):
+           cur_tab = self.doc_tabs[self.active_tab_idx]
+           if cur_tab.get("path") == self.current_file:
+               existing_cube = cur_tab.get("cube")
+        entry = {
+            "path": self.current_file,
+            "cube": existing_cube or getattr(self, "_active_cube", "cube1"),
+            "content": self.text.get("1.0", "end-1c"),
+            "saved_lines": list(self.saved_lines),
+            "marked_lines": set(self.marked_lines),
+            "protected_range": self.protected_range,
+            "insert": self.text.index("insert"),
+        }
+        if 0 <= self.active_tab_idx < len(self.doc_tabs):
+            self.doc_tabs[self.active_tab_idx] = entry
+        else:
+            self.doc_tabs.append(entry)
+            self.active_tab_idx = len(self.doc_tabs) - 1
+
+    def _open_cube2_tab(self, path):
+        prev_cube = getattr(self, "_active_cube", "cube1")
+        self._active_cube = "cube2"
+        self._tab_highlight_on = True
+        try:
+            self.load_file(path)
+        finally:
+            if getattr(self, "_cube_state", None) != "cube2_active":
+                self._active_cube = prev_cube
+            self._refresh_cube_indicator_styles()
+            self._rebuild_tab_bar()
+
+    @staticmethod
+    def _blend_hex(fg_hex, bg_hex, t):
+        t = max(0.0, min(1.0, float(t)))
+        f = (fg_hex or "#000000").lstrip("#")
+        b = (bg_hex or "#000000").lstrip("#")
+        if len(f) != 6 or len(b) != 6:
+            return fg_hex
+        fr, fg, fb = int(f[0:2], 16), int(f[2:4], 16), int(f[4:6], 16)
+        br, bg, bb = int(b[0:2], 16), int(b[2:4], 16), int(b[4:6], 16)
+        r = int(round(fr * t + br * (1.0 - t)))
+        g = int(round(fg * t + bg * (1.0 - t)))
+        bl = int(round(fb * t + bb * (1.0 - t)))
+        return f"#{r:02x}{g:02x}{bl:02x}"
+    def _rebuild_tab_bar(self):
+        self._ensure_tab_bar()
+        s = self.skin
+        active_cube = getattr(self, "_active_cube", "cube1")
+        slot2 = self._cube_slots.get("cube2", {}) if hasattr(self, "_cube_slots") else {}
+        use_cube2 = active_cube == "cube2" and bool(slot2.get("spawned"))
+
+        s = self.skin
+        for w in list(self.tab_bar.winfo_children()):
+            if w is getattr(self, "multifile_box", None):
+                continue
+            w.destroy()
+        self._sync_multifile_box()
+        cube_paths_norm = {
+            os.path.normcase(os.path.abspath(p))
+            for p in self._cube_tab_paths(active_cube)
+            if p
+        }
+        for i, tab in enumerate(self.doc_tabs):
+            tab_path = tab.get("path")
+            tab_norm = os.path.normcase(os.path.abspath(tab_path)) if tab_path else ""
+            raw_label = os.path.basename(tab_path) if tab_path else "Untitled"
+            label = self._shorten_filename(raw_label, max_len=33)
+            active = (i == self.active_tab_idx)
+            owners = getattr(self, "_cube_owners", {})
+            tab_cube = tab.get("cube") or owners.get(tab_norm, "cube1")
+            in_cube = (tab_cube == active_cube) if tab_path else (active_cube == "cube1")
+            highlight_active = in_cube and getattr(self, "_tab_highlight_on", True)
+            if highlight_active:
+                btn_bg = s["highlight_bg"]
+                btn_fg = s["highlight_fg"]
+            else:
+                btn_bg = s["bg_panel"]
+                btn_fg = s["muted_fg"]
+            btn = tk.Button(
+                self.tab_bar,
+                text=label,
+                command=lambda idx=i: self._switch_to_tab(idx),
+                bg=btn_bg,
+                fg=btn_fg,
+                bd=0,
+                padx=8,
+                pady=2,
+                font=self.ui_font_bold if in_cube else self.ui_font,
+                cursor="hand2",
+            )
+            if len(self.doc_tabs) > 1:
+                btn.bind("<Button-3>", lambda e, idx=i: (self._close_tab_at(idx), "break")[1])
+            else:
+                btn.bind("<Button-3>", lambda e: "break")
+            btn.pack(side=tk.LEFT, padx=(4, 2), pady=3)
+        self._sync_multifile_box()
+
+    def _sync_multifile_visibility(self):
+        self._init_multifile_state()
+        self.multi_file_mode = True
+        self._multifile_armed = False
+        self._ensure_tab_bar()
+        if not self.tab_bar.winfo_ismapped():
+            self.tab_bar.pack(side=tk.TOP, fill=tk.X, after=self.top_bar)
+        self._rebuild_tab_bar()
+
+    def _sync_multifile_box(self):
+        self._ensure_tab_bar()
+        s = self.skin
+        box = self.multifile_box
+        self.multi_file_mode = True
+        if self.current_skin_key in ("neon_violet_grid", "neon_violet_beacon", "prism_grid", "windows_cmd"):
+            pill_bg, pill_fg = s["highlight_bg"], s["highlight_fg"]
+        else:
+            pill_bg, pill_fg = s["bg_input"], s["status_ok_fg"]
+        box.configure(text="Multi-filing on", width=18, bg=pill_bg, fg=pill_fg, font=self.ui_font_bold)
+        if not box.winfo_ismapped():
+            box.pack(side=tk.RIGHT, padx=(4, 8), pady=3)
+    def _switch_to_tab(self, idx):
+        if not (0 <= idx < len(self.doc_tabs)):
+            return
+        if self.current_file and self._has_unsaved_changes():
+            self.save_file(silent=True)
+        self._snapshot_current_tab()
+        self.active_tab_idx = idx
+        tab = self.doc_tabs[idx]
+        self.current_file = tab["path"]
+        tab_cube = tab.get("cube")
+        if tab_cube in ("cube1", "cube2"):
+            self._active_cube = tab_cube
+            self._refresh_cube_indicator_styles()
+        self._sync_lock_state_for_current_file()
+        self.text.delete("1.0", tk.END)
+        self.text.insert("1.0", tab["content"])
+        self.saved_lines = list(tab["saved_lines"])
+        self.marked_lines = set(tab["marked_lines"])
+        self.protected_range = None
+        if tab["protected_range"]:
+            self._apply_protected_range(*tab["protected_range"])
+        self.text.mark_set("insert", tab["insert"])
+        self.text.see(tab["insert"])
+        self._update_title()
+        self._redraw_gutter()
+        self._update_cursor_status()
+        self._rebuild_tab_bar()
+
+    def _show_tab_context_menu(self, event, idx):
+        if not (0 <= idx < len(self.doc_tabs)):
+            return
+        menu = tk.Menu(self.root, tearoff=0)
+        menu.add_command(label="Save Tab", command=lambda i=idx: self._save_tab_at(i))
+        menu.add_command(label="Close Tab", command=lambda i=idx: self._close_tab_at(i))
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            try:
+                menu.grab_release()
+            except Exception:
+                pass
+
+    def _save_tab_at(self, idx):
+        if not (0 <= idx < len(self.doc_tabs)):
+            return
+        if idx == self.active_tab_idx:
+            self._snapshot_current_tab()
+            self.save_file(silent=False)
+            self._snapshot_current_tab()
+            self._rebuild_tab_bar()
+            return
+        tab = self.doc_tabs[idx]
+        path = tab["path"]
+        if not path:
+            self._switch_to_tab(idx)
+            self.save_as_file()
+            return
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8", newline="") as f:
+                f.write(tab["content"])
+                f.flush()
+                os.fsync(f.fileno())
+            tab["saved_lines"] = tab["content"].split("\n")
+            self._rebuild_tab_bar()
+        except Exception as exc:
+            messagebox.showerror("Save Error", f"Could not save file:\n{exc}")
+
+    def _reset_cube2_for_single_doc(self):
+        if hasattr(self, "_cube_slots"):
+            self._cube_slots["cube2"] = {
+                "tabs": [],
+                "active": None,
+                "protected": None,
+                "yview": 0.0,
+                "insert": "1.0",
+                "spawned": False,
+            }
+            if "cube1" in self._cube_slots:
+                self._cube_slots["cube1"]["spawned"] = False
+        self._active_cube = "cube1"
+        if getattr(self, "_cube_state", "idle") == "cube2_active":
+            self._cube_state = "idle"
+        self._ensure_cube2_row()
+        self._refresh_cube_indicator_styles()
+
+    def _close_tab_at(self, idx):
+        if not (0 <= idx < len(self.doc_tabs)):
+            return
+        if idx == self.active_tab_idx:
+            self._snapshot_current_tab()
+        tab = self.doc_tabs[idx]
+        if tab["content"].split("\n") != tab["saved_lines"]:
+            self._save_tab_at(idx)
+        self.doc_tabs.pop(idx)
+        if not self.doc_tabs:
+            self.active_tab_idx = -1
+            self._multifile_armed = False
+            self.current_file = None
+            self.saved_lines = []
+            self.marked_lines.clear()
+            self._clear_protected_highlight()
+            self.text.delete("1.0", tk.END)
+            self._reset_cube2_for_single_doc()
+            self._snapshot_current_tab()
+            self._sync_multifile_visibility()
+            self._update_title()
+            self._redraw_gutter()
+            self._update_cursor_status()
+            return
+        if idx < self.active_tab_idx:
+            self.active_tab_idx -= 1
+        elif idx == self.active_tab_idx:
+            self.active_tab_idx = min(idx, len(self.doc_tabs) - 1)
+            next_tab = self.doc_tabs[self.active_tab_idx]
+            self.current_file = next_tab["path"]
+            self._sync_lock_state_for_current_file()
+            self.text.delete("1.0", tk.END)
+            self.text.insert("1.0", next_tab["content"])
+            self.saved_lines = list(next_tab["saved_lines"])
+            self.marked_lines = set(next_tab["marked_lines"])
+            self.protected_range = None
+            if next_tab["protected_range"]:
+                self._apply_protected_range(*next_tab["protected_range"])
+            self.text.mark_set("insert", next_tab["insert"])
+            self.text.see(next_tab["insert"])
+            self._update_title()
+            self._redraw_gutter()
+            self._update_cursor_status()
+        if len(self.doc_tabs) == 1:
+            self.active_tab_idx = 0
+            only_tab = self.doc_tabs[0]
+            self.current_file = only_tab["path"]
+            self._sync_lock_state_for_current_file()
+            self._sync_multifile_visibility()
+            self._update_title()
+            self._redraw_gutter()
+            self._update_cursor_status()
+        else:
+            self._sync_multifile_visibility()
+
+    def _on_text_right_click_multifile(self, event):
+        return "break"
+
     def _build_ui(self):
+
         s = self.skin
 
         edge_cfg = {"bg": s["border"], "bd": 0, "highlightthickness": 0}
         self._edge_bars = {
-            "n": tk.Frame(self.root, height=2, cursor="sb_v_double_arrow", **edge_cfg),
+            "n": tk.Frame(self.root, height=1, cursor="sb_v_double_arrow", **edge_cfg),
             "s": tk.Frame(self.root, height=2, cursor="sb_v_double_arrow", **edge_cfg),
             "w": tk.Frame(self.root, width=2, cursor="sb_h_double_arrow", **edge_cfg),
             "e": tk.Frame(self.root, width=2, cursor="sb_h_double_arrow", **edge_cfg),
@@ -706,9 +1108,9 @@ class AmelieNotepad:
         self._edge_bars["e"].pack(side=tk.RIGHT, fill=tk.Y)
 
         for edge, bar in self._edge_bars.items():
-            bar.bind("<ButtonPress-1>", lambda e, k=edge: self._begin_edge_resize(k, e))
+            bar.bind("<ButtonPress-1>", lambda e, k=edge: (self._begin_edge_resize(k, e), e.widget.grab_set())[0])
             bar.bind("<B1-Motion>", self._drag_edge_resize)
-            bar.bind("<ButtonRelease-1>", self._end_edge_resize)
+            bar.bind("<ButtonRelease-1>", lambda e: (e.widget.grab_release(), self._end_edge_resize(e))[1])
 
         self.outer_frame = tk.Frame(self.root, bg=s["border"], bd=0, highlightthickness=0)
         self.outer_frame.pack(fill=tk.BOTH, expand=True, padx=0, pady=0)
@@ -768,13 +1170,25 @@ class AmelieNotepad:
         self.close_win_btn.pack(side=tk.RIGHT)
         self.min_win_btn = tk.Button(self.title_bar, text="\u2014", command=self._minimize_window, **win_btn_style)
         self.min_win_btn.pack(side=tk.RIGHT)
+        lamp_style = {k: v for k, v in win_btn_style.items() if k not in ("activebackground", "activeforeground", "cursor")}
+        self.cube2_btn = tk.Label(
+            self.title_bar,
+            text="C2",
+            **lamp_style,
+        )
+        self.cube2_btn.pack(side=tk.RIGHT, padx=(1, 6))
+        self.cube1_btn = tk.Label(
+            self.title_bar,
+            text="C1",
+            **lamp_style,
+        )
+        self.cube1_btn.pack(side=tk.RIGHT, padx=(0, 1))
 
         self.top_bar = tk.Frame(self.outer_frame, bg=s["bg_panel"], height=34)
         self.top_bar.pack(side=tk.TOP, fill=tk.X)
         self.top_bar.pack_propagate(False)
 
         self.top_border = tk.Frame(self.outer_frame, bg=s["border"], height=1)
-        self.top_border.pack(side=tk.TOP, fill=tk.X)
 
         btn_style = {
             "bg": s["bg_panel"],
@@ -874,9 +1288,6 @@ class AmelieNotepad:
         self.status_bar.pack(side=tk.BOTTOM, fill=tk.X)
         self.status_bar.pack_propagate(False)
 
-        self.resize_grip = tk.Label(self.status_bar, text="\u25e2", bg=s["bg_panel"], fg=s["accent"], font=s["ui_font_bold"], cursor="size_nw_se")
-        self.resize_grip.pack(side=tk.RIGHT, padx=(0, 4))
-
         self.status_icon_lbl = None
         if self._status_icon:
             self.status_icon_lbl = tk.Label(self.status_bar, image=self._status_icon, bg=s["bg_panel"])
@@ -923,7 +1334,7 @@ class AmelieNotepad:
         self.editor_container = tk.Frame(self.outer_frame, bg=s["bg_main"])
         self.editor_container.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 
-        self.gutter = tk.Canvas(self.editor_container, width=56, bg=s["gutter_bg"], highlightthickness=0, bd=0)
+        self.gutter = tk.Canvas(self.editor_container, width=66, bg=s["gutter_bg"], highlightthickness=0, bd=0)
         self.gutter.pack(side=tk.LEFT, fill=tk.Y)
 
         self.gutter_divider = tk.Frame(self.editor_container, bg=s["gutter_divider"], width=1)
@@ -945,7 +1356,8 @@ class AmelieNotepad:
             insertbackground=s["accent"], insertwidth=2, selectbackground=s["highlight_bg"],
             selectforeground=s["highlight_fg"], font=self.editor_font,
             spacing1=s["line_spacing"], spacing3=s["line_spacing"],
-            undo=True, autoseparators=False, maxundo=-1, wrap=tk.NONE, bd=0, padx=10, pady=8,
+          undo=True, autoseparators=False, maxundo=-1, wrap=tk.NONE, bd=0,
+          highlightthickness=0, selectborderwidth=0, padx=10, pady=8,
             yscrollcommand=self._on_text_yscroll, xscrollcommand=self.h_scroll.set,
         )
         self._text_win_id = self.bg_canvas.create_window(0, 0, window=self.text, anchor="nw")
@@ -955,11 +1367,15 @@ class AmelieNotepad:
             self.floating_bear = tk.Label(self.editor_container, image=self._bear_btn_icon, bg=s["bg_panel"], bd=1, relief=tk.SOLID, cursor="hand2")
         else:
             self.floating_bear = tk.Label(self.editor_container, text="\U0001f9f8", bg=s["bg_panel"], fg=s["accent"], font=("Segoe UI Emoji", 14), bd=1, relief=tk.SOLID, cursor="hand2")
-        for seq in ("<ButtonPress-1>", "<ButtonRelease-1>", "<B1-Motion>"):
+        self.floating_bear.bind("<ButtonPress-1>", self._on_bear_press_capture)
+        for seq in ("<ButtonRelease-1>", "<B1-Motion>"):
             self.floating_bear.bind(seq, self._focus_editor_only)
         self.floating_bear.bind("<Double-Button-1>", lambda e: (self._open_search_bar_internal(), "break")[1])
+        self.floating_bear.bind("<Enter>", self._show_bear_card, add="+")
+        self.floating_bear.bind("<Leave>", self._hide_bear_card, add="+")
         self._md_viewer_win = None
-        self.floating_bear.bind("<Button-3>", lambda e: (self.cycle_bear_image(), "break")[1])
+        self.floating_bear.bind("<Button-3>", lambda e: (self.return_to_last_click(), "break")[1])
+
 
         if self.bear_toggle_on:
             self.floating_bear.place(relx=1.0, x=-34, y=10, anchor="ne")
@@ -972,9 +1388,6 @@ class AmelieNotepad:
             widget.bind("<ButtonPress-1>", self._start_window_drag)
             widget.bind("<B1-Motion>", self._on_window_drag)
             widget.bind("<ButtonRelease-1>", self._stop_window_drag)
-        self.resize_grip.bind("<ButtonPress-1>", self._start_window_resize)
-        self.resize_grip.bind("<B1-Motion>", self._on_window_resize)
-        self.resize_grip.bind("<ButtonRelease-1>", self._stop_window_resize)
 
     def _enable_resizable_taskbar_window(self):
         if sys.platform != "win32":
@@ -1013,13 +1426,7 @@ class AmelieNotepad:
                     hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ctypes.byref(corner), ctypes.sizeof(corner)
                 )
 
-                none_color = ctypes.c_uint32(DWMWA_COLOR_NONE)
-                dwmapi.DwmSetWindowAttribute(
-                    hwnd, DWMWA_BORDER_COLOR, ctypes.byref(none_color), ctypes.sizeof(none_color)
-                )
-                dwmapi.DwmSetWindowAttribute(
-                    hwnd, DWMWA_CAPTION_COLOR, ctypes.byref(none_color), ctypes.sizeof(none_color)
-                )
+                self._apply_dwm_colors()
             except Exception:
                 pass
 
@@ -1046,9 +1453,27 @@ class AmelieNotepad:
             CallWindowProc.restype = LRESULT
 
             WM_NCHITTEST = 0x0084
+            WM_SETCURSOR = 0x0020
             HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT = 10, 11, 12, 13, 14
             HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT = 15, 16, 17
-            BORDER_MARGIN = 13
+            BORDER_MARGIN = 12
+            CORNER_MARGIN = 15
+
+            user32.LoadCursorW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+            user32.LoadCursorW.restype = ctypes.c_void_p
+            user32.SetCursor.argtypes = [ctypes.c_void_p]
+            user32.SetCursor.restype = ctypes.c_void_p
+            user32.GetWindowRect.argtypes = [ctypes.c_void_p, ctypes.POINTER(RECT)]
+            user32.GetWindowRect.restype = ctypes.c_int
+
+            IDC_SIZEWE = 32644
+            IDC_SIZENS = 32645
+            IDC_SIZENWSE = 32642
+            IDC_SIZENESW = 32643
+            cur_nwse = user32.LoadCursorW(None, ctypes.c_void_p(IDC_SIZENWSE))
+            cur_nesw = user32.LoadCursorW(None, ctypes.c_void_p(IDC_SIZENESW))
+            cur_we = user32.LoadCursorW(None, ctypes.c_void_p(IDC_SIZEWE))
+            cur_ns = user32.LoadCursorW(None, ctypes.c_void_p(IDC_SIZENS))
 
             class RECT(ctypes.Structure):
                 _fields_ = [
@@ -1065,18 +1490,30 @@ class AmelieNotepad:
                 val = int(ctypes.c_longlong(lp).value) if is_64 else int(ctypes.c_long(lp).value)
                 x = ctypes.c_short(val & 0xFFFF).value
                 y = ctypes.c_short((val >> 16) & 0xFFFF).value
-                on_left = rect.left <= x < rect.left + BORDER_MARGIN
-                on_right = rect.right - BORDER_MARGIN <= x < rect.right
-                on_top = rect.top <= y < rect.top + BORDER_MARGIN
-                on_bottom = rect.bottom - BORDER_MARGIN <= y < rect.bottom
-                if on_top and on_left:
+                corner_sz = max(BORDER_MARGIN, CORNER_MARGIN)
+                in_left = rect.left <= x < rect.left + corner_sz
+                in_right = rect.right - corner_sz <= x < rect.right
+                in_top = rect.top <= y < rect.top + corner_sz
+                in_bottom = rect.bottom - corner_sz <= y < rect.bottom
+
+                if in_top and in_left:
                     return HTTOPLEFT
-                if on_top and on_right:
+                if in_top and in_right:
                     return HTTOPRIGHT
-                if on_bottom and on_left:
+                if in_bottom and in_left:
                     return HTBOTTOMLEFT
-                if on_bottom and on_right:
+                if in_bottom and in_right:
                     return HTBOTTOMRIGHT
+
+                # Outside the corner boxes: only straight edges
+                if rect.left <= x < rect.left + BORDER_MARGIN:
+                    return HTLEFT
+                if rect.right - BORDER_MARGIN <= x < rect.right:
+                    return HTRIGHT
+                if rect.top <= y < rect.top + BORDER_MARGIN:
+                    return HTTOP
+                if rect.bottom - BORDER_MARGIN <= y < rect.bottom:
+                    return HTBOTTOM
                 if on_left:
                     return HTLEFT
                 if on_right:
@@ -1087,19 +1524,44 @@ class AmelieNotepad:
                     return HTBOTTOM
                 return None
 
+            class POINT(ctypes.Structure):
+                _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+            cursor_map = {
+                HTTOPLEFT: cur_nwse,
+                HTBOTTOMRIGHT: cur_nwse,
+                HTTOPRIGHT: cur_nesw,
+                HTBOTTOMLEFT: cur_nesw,
+                HTLEFT: cur_we,
+                HTRIGHT: cur_we,
+                HTTOP: cur_ns,
+                HTBOTTOM: cur_ns,
+            }
+
             def _borderless_wndproc(h, msg, wparam, lparam):
                 prev = self._prev_wndproc
                 if not prev:
                     return 0
+                WM_NCPAINT = 0x0085
                 if msg == WM_NCACTIVATE:
-
-                    return CallWindowProc(prev, h, msg, 1, -1)
-                if msg == WM_NCCALCSIZE and wparam:
+                    return 1
+                if msg == WM_NCPAINT:
                     return 0
+                if msg == WM_NCCALCSIZE:
+                    return 0 if wparam else CallWindowProc(prev, h, msg, wparam, lparam)
                 if msg == WM_NCHITTEST and self.root.state() != "iconic":
                     hit = _hit_test_border(h, lparam)
                     if hit is not None:
                         return hit
+                if msg == WM_SETCURSOR and self.root.state() != "iconic":
+                    hit_hwnd = wparam
+                    hit = int(lparam) & 0xFFFF
+                    if hit > 32767:
+                        hit -= 65536
+                    cur = cursor_map.get(hit)
+                    if cur and hit_hwnd == h:
+                        user32.SetCursor(cur)
+                        return 1
                 return CallWindowProc(prev, h, msg, wparam, lparam)
 
             self._wndproc_ref = WNDPROC(_borderless_wndproc)
@@ -1212,6 +1674,7 @@ class AmelieNotepad:
                 self.root.after_idle(self._reapply_protected_highlight)
 
     def _flash_activation_target(self, duration_ms=260):
+        return
         if self.protected_range:
             start, end = self.protected_range
         elif 0 <= self.current_match_idx < len(self.search_matches):
@@ -1361,7 +1824,10 @@ class AmelieNotepad:
 
         if (w, h, x, y) != getattr(self, "_last_edge_rect", None):
             self._last_edge_rect = (w, h, x, y)
-            self.root.geometry(f"{w}x{h}+{x}+{y}")
+            if edge in ("w", "n"):
+                self.root.geometry(f"{w}x{h}+{x}+{y}")
+            else:
+                self.root.geometry(f"{w}x{h}")
         return "break"
 
     def _end_edge_resize(self, _event=None):
@@ -1396,6 +1862,29 @@ class AmelieNotepad:
                 break
         self._apply_opacity(OPACITY_STEPS[next_idx], save=True)
 
+    @staticmethod
+    def _hex_to_colorref(hex_color):
+        c = (hex_color or "#000000").lstrip("#")
+        if len(c) != 6:
+            return 0
+        r, g, b = int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16)
+        return (b << 16) | (g << 8) | r
+
+    def _apply_dwm_colors(self):
+        if sys.platform != "win32":
+            return
+        try:
+            import ctypes
+            dwmapi = ctypes.windll.dwmapi
+            hwnd = self._get_top_hwnd()
+            s = self.skin
+            border_ref = ctypes.c_uint32(0xFFFFFFFE)
+            caption_ref = ctypes.c_uint32(self._hex_to_colorref(s["bg_panel"]))
+            dwmapi.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(border_ref), ctypes.sizeof(border_ref))
+            dwmapi.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(caption_ref), ctypes.sizeof(caption_ref))
+        except Exception:
+            pass
+
     def _apply_skin(self, skin_key, save=True, use_skin_alpha=True):
         if skin_key not in SKINS:
             return
@@ -1414,6 +1903,7 @@ class AmelieNotepad:
         if hasattr(self, "_edge_bars"):
             for bar in self._edge_bars.values():
                 bar.configure(bg=s["border"])
+        self._apply_dwm_colors()
 
         self.title_bar.configure(bg=s["bg_panel"])
         self.title_lbl.configure(bg=s["bg_panel"], fg=s["accent"], font=self.ui_font_bold)
@@ -1421,10 +1911,14 @@ class AmelieNotepad:
             btn.configure(bg=s["bg_panel"], fg=s["title_fg"], activebackground=s["bg_input"], activeforeground=s["accent"], font=self.ui_font_bold)
 
         self.top_bar.configure(bg=s["bg_panel"])
+        if (getattr(self, "multi_file_mode", False) or getattr(self, "_multifile_armed", False)) and getattr(self, "tab_bar", None) is not None:
+            self._rebuild_tab_bar()
+        if hasattr(self, "_sync_cube2_row"):
+            self._sync_cube2_row()
+        self._refresh_cube_indicator_styles()
         self.top_border.configure(bg=s["border"])
         self.bottom_border.configure(bg=s["border"])
         self.status_bar.configure(bg=s["bg_panel"])
-        self.resize_grip.configure(bg=s["bg_panel"], fg=s["accent"], font=self.ui_font_bold)
         self.editor_container.configure(bg=s["bg_main"])
         self.gutter.configure(bg=s["gutter_bg"])
         self.gutter_divider.configure(bg=s["gutter_divider"])
@@ -1444,6 +1938,7 @@ class AmelieNotepad:
         self.skin_btn.configure(text=f"Skin: {s['label']}")
         self._refresh_pin_button_style()
         self._refresh_lock_button_style()
+        self._refresh_cube_indicator_styles()
 
         self.top_hint.configure(bg=s["bg_panel"], fg=s["muted_fg"], font=self.ui_font)
         self.floating_bear.configure(bg=s["bg_panel"])
@@ -1465,6 +1960,8 @@ class AmelieNotepad:
             self.status_icon_lbl.configure(bg=s["bg_panel"])
         self.status_left.configure(bg=s["bg_panel"], fg=s["accent"], font=self.ui_font_bold)
         self._update_cursor_status()
+        self._update_title()
+        self._hide_bear_card()
 
         self.bg_canvas.configure(bg=s["bg_main"])
         self.text.configure(
@@ -1477,8 +1974,20 @@ class AmelieNotepad:
         for scrollbar in (self.v_scroll, self.h_scroll):
             scrollbar.configure_palette(s["scroll_trough"], s["scroll_thumb"], s["scroll_active"], s["border"])
 
-        self.text.tag_configure("protected_hl", background=s["highlight_bg"], foreground=s["highlight_fg"])
-        self.text.tag_configure("protected_hl_blur", background=s["highlight_bg"], foreground=s["highlight_fg"])
+        self.text.tag_configure(
+            "protected_hl",
+            background=s["highlight_bg"],
+            foreground=s["highlight_fg"],
+            relief=tk.FLAT,
+            borderwidth=0,
+        )
+        self.text.tag_configure(
+            "protected_hl_blur",
+            background=s["highlight_bg"],
+            foreground=s["highlight_fg"],
+            relief=tk.FLAT,
+            borderwidth=0,
+        )
         self.text.tag_configure("marked_line", background=s["marker_row_bg"])
         self.text.tag_configure("search_hit", background=s["search_hit_bg"], foreground=s["search_hit_fg"])
         self.text.tag_configure("search_active", background=s["search_active_bg"], foreground=s["search_active_fg"])
@@ -1577,7 +2086,7 @@ class AmelieNotepad:
     def _sync_lock_state_for_current_file(self):
         if self.current_file:
             k = self._lock_key(self.current_file)
-            print("LOCK CHECK:", k, "IN_SET:", k in self.locked_files, flush=True)
+            # lock check
             self.file_locked = k in self.locked_files
         else:
             self.file_locked = bool(getattr(self, "_untitled_locked", False))
@@ -1607,7 +2116,7 @@ class AmelieNotepad:
     def toggle_file_lock(self):
         if self.current_file:
             key = self._lock_key(self.current_file)
-            print("LOCK SET:", key, "COUNT:", len(self.locked_files), flush=True)
+            # lock toggled
             if key in self.locked_files:
                 self.locked_files.remove(key)
                 self.file_locked = False
@@ -1634,8 +2143,9 @@ class AmelieNotepad:
             self.top_hint.config(text=msg, fg=self.skin["muted_fg"])
             self.root.after(1600, lambda: self.top_hint.config(text="", fg=self.skin["muted_fg"]))
 
-
     def _bind_events(self):
+        self.text.bind("<Control-d>", lambda e: "break")
+        self.text.bind("<Control-D>", lambda e: "break")
         self.root.bind("<Control-z>", lambda e: (self._undo_checkpointed("Ctrl+Z"), "break")[1])
         self.root.bind("<Control-Z>", lambda e: (self._undo_checkpointed("Ctrl+Z"), "break")[1])
         self.root.bind("<Alt-z>", lambda e: (self._undo_checkpointed("Alt+Z"), "break")[1])
@@ -1669,6 +2179,9 @@ class AmelieNotepad:
         self.text.bind("<Triple-Button-1>", lambda e: "break")
         self.text.bind("<B1-Motion>", self._on_text_mouse_drag)
         self.text.bind("<ButtonRelease-1>", self._on_text_mouse_up)
+        self.text.bind("<Button-3>", self._on_workspace_right_click)
+        self.bg_canvas.bind("<Button-3>", lambda e: (self._on_bear_right_click(e), "break")[1])
+        self.gutter.bind("<Button-3>", lambda e: (self._on_bear_right_click(e), "break")[1])
         self.text.bind("<KeyPress>", self._on_text_key_press)
         self.text.bind("<KeyRelease>", self._on_text_key_release)
         self.text.bind("<Configure>", lambda e: self._redraw_gutter())
@@ -1758,13 +2271,14 @@ class AmelieNotepad:
             return "break"
 
     def _clear_protected_highlight(self):
-     if self.protected_range:
-         self._last_protected_range = self.protected_range
-     self.protected_range = None
-     self.text.tag_remove("protected_hl", "1.0", tk.END)
-     self.text.tag_remove("protected_hl_blur", "1.0", tk.END)
-     self.text.tag_remove("sel", "1.0", tk.END)
-     self._update_cursor_status()
+        if self.protected_range:
+            self._last_protected_range = self.protected_range
+        self.protected_range = None
+        self._last_sel_range = (None, None)
+        self.text.tag_remove("protected_hl", "1.0", tk.END)
+        self.text.tag_remove("protected_hl_blur", "1.0", tk.END)
+        self.text.tag_remove("sel", "1.0", tk.END)
+        self._update_cursor_status()
 
     def _apply_protected_range(self, start_idx, end_idx):
         if self.text.compare(start_idx, "==", end_idx):
@@ -1803,6 +2317,7 @@ class AmelieNotepad:
         self._clear_protected_highlight()
         end_idx = self.text.index("end-1c")
         if end_idx != "1.0":
+            self._select_all_count_suppressed = True
             self._apply_protected_range("1.0", end_idx)
         return "break"
 
@@ -1987,6 +2502,15 @@ class AmelieNotepad:
         if event.x >= self.text.winfo_width() - 4:
             line_no = clicked_idx.split(".")[0]
             clicked_idx = self.text.index(f"{line_no}.end")
+        prev_insert = self.text.index("insert")
+        if prev_insert != clicked_idx:
+            prev_y = self.text.yview()[0]
+            self._last_click_return = (prev_insert, self.protected_range, prev_y)
+            self._record_bear_breadcrumb(
+                prev_insert,
+                protected_range=self.protected_range,
+                yview_frac=prev_y,
+            )
         self._refocus_pending = False
         self._focus_lost_at = 0.0
 
@@ -2017,6 +2541,7 @@ class AmelieNotepad:
             return "break"
 
         self._clear_protected_highlight()
+        self._select_all_count_suppressed = False
         self._last_protected_range = None
         self._push_undo_checkpoint("click")
         self._last_drag_idx = None
@@ -2175,6 +2700,15 @@ class AmelieNotepad:
         ext = os.path.splitext(base)[1]
         return ext not in self.EXACT_PASTE_EXTENSIONS
 
+    def _should_reconcile_single_line_indent(self):
+        if not self.current_file:
+            return True
+        base = os.path.basename(self.current_file).lower()
+        if base in {"makefile", "gnumakefile"}:
+            return False
+        ext = os.path.splitext(base)[1]
+        return ext not in (self.EXACT_PASTE_EXTENSIONS - {".py"})
+
     def _paste_one_step(self, event=None):
         if self.file_locked:
             return "break"
@@ -2191,6 +2725,10 @@ class AmelieNotepad:
         start_idx = self.text.index("insert")
         self.text.insert("insert", clip_norm)
         end_idx = self.text.index("insert")
+        self.text.mark_set("_undo_start", start_idx)
+        self.text.mark_gravity("_undo_start", tk.LEFT)
+        self.text.mark_set("_undo_end", end_idx)
+        self.text.mark_gravity("_undo_end", tk.RIGHT)
         self._last_output_undo = {
             "start": start_idx,
             "end": end_idx,
@@ -2229,18 +2767,22 @@ class AmelieNotepad:
         line_indent = indent_match.group(0) if indent_match else ""
         line_end_col = len(orig_line)
 
-        is_line_replace = (
-            not force_exact
-            and self._should_preserve_paste_indent()
-            and start_line == end_line
-            and bool(line_indent)
-            and start_col <= len(line_indent)
-            and end_col >= line_end_col
-            and "\n" not in clip_norm
-            and not clip_norm.startswith((" ", "\t"))
-        )
-        if is_line_replace:
-            clip = line_indent + clip_norm.lstrip(" \t")
+        is_single_full_line = (
+          not force_exact
+          and self._should_reconcile_single_line_indent()
+          and start_line == end_line
+          and start_col <= len(line_indent)
+          and end_col >= line_end_col
+          and "\n" not in clip_norm
+      )
+        if is_single_full_line:
+            start = f"{start_line}.0"
+            if clip_norm.startswith((" ", "\t")):
+                clip = clip_norm
+            elif line_indent:
+                clip = line_indent + clip_norm.lstrip(" \t")
+            else:
+                clip = clip_norm
         elif not force_exact and self._should_preserve_paste_indent() and "\n" in clip_norm:
             orig_indents = []
             for ln in range(start_line, end_line + 1):
@@ -2268,6 +2810,10 @@ class AmelieNotepad:
         insert_start = self.text.index(start)
         self.text.insert(insert_start, clip)
         insert_end = self.text.index(f"{insert_start}+{len(clip)}c")
+        self.text.mark_set("_undo_start", insert_start)
+        self.text.mark_gravity("_undo_start", tk.LEFT)
+        self.text.mark_set("_undo_end", insert_end)
+        self.text.mark_gravity("_undo_end", tk.RIGHT)
         self._last_output_undo = {
             "start": insert_start,
             "end": insert_end,
@@ -2564,10 +3110,11 @@ class AmelieNotepad:
             return
         self._last_output_undo = None
 
-        start, end = last_out["start"], last_out["end"]
         replaced_text = last_out["replaced_text"]
         try:
-            if self.text.get(start, end) == last_out["inserted_text"]:
+            start = self.text.index("_undo_start") if "_undo_start" in self.text.mark_names() else last_out["start"]
+            end = self.text.index("_undo_end") if "_undo_end" in self.text.mark_names() else last_out["end"]
+            if self.text.compare(start, "<", end) and self.text.get(start, end) == last_out["inserted_text"]:
                 self.text.delete(start, end)
                 if replaced_text:
                     self.text.insert(start, replaced_text)
@@ -2576,20 +3123,34 @@ class AmelieNotepad:
                 self._clear_protected_highlight()
                 self._on_content_changed()
                 self._update_cursor_status()
+            for m in ("_undo_start", "_undo_end"):
+                try:
+                    self.text.mark_unset(m)
+                except tk.TclError:
+                    pass
         except tk.TclError:
             pass
 
     def _selection_counts_text(self):
+        if getattr(self, "_select_all_count_suppressed", False):
+            return ""
         rng = self._get_active_protected_range()
         if rng:
-            selected = self.text.get(*rng)
+            start, end = rng
         elif self.text.tag_ranges("sel"):
-            selected = self.text.get(tk.SEL_FIRST, tk.SEL_LAST)
+            start, end = self.text.index(tk.SEL_FIRST), self.text.index(tk.SEL_LAST)
         else:
             return ""
-        if not selected:
+        if self.text.compare(start, ">=", end):
             return ""
-        return f"Selected: {len(selected)}"
+        try:
+            chars = self.text.count(start, end, "chars")
+            char_count = chars[0] if chars else 0
+        except tk.TclError:
+            return ""
+        if not char_count:
+            return ""
+        return f"Sel: {min(char_count, 99)}"
 
     def _update_cursor_status(self):
         try:
@@ -2599,7 +3160,20 @@ class AmelieNotepad:
             self._last_status_right_label = label
             s = self.skin
             fg = s["accent"] if label else s["text_fg"]
-            self.status_right.config(text=label, fg=fg)
+            if label:
+                if not self.status_right.winfo_ismapped():
+                    self.status_right.pack(side=tk.RIGHT, padx=10)
+                self.status_right.config(
+                    text=label,
+                    fg=fg,
+                    bg=s["bg_panel"],
+                    bd=0,
+                    highlightthickness=0,
+                    relief=tk.FLAT,
+                )
+            else:
+                if self.status_right.winfo_ismapped():
+                    self.status_right.pack_forget()
         except Exception:
             pass
 
@@ -2735,13 +3309,8 @@ class AmelieNotepad:
 
     def _load_bear_image(self):
         self._stop_bear_gif()
-        mode = self.bear_img_mode
-        if mode == "eye":
-            filenames = ["AmelieNotepad.png"]
-            target_size = 140
-        else:
-            filenames = ["Bear.gif"]
-            target_size = 180
+        filenames = ["Bear.gif"]
+        target_size = 180
 
         path = self._find_asset(filenames)
         if not path:
@@ -2792,19 +3361,12 @@ class AmelieNotepad:
         self._save_settings()
 
     def cycle_bear_image(self):
-      order = ("bear_gif", "eye")
-      try:
-          idx = (order.index(self.bear_img_mode) + 1) % len(order)
-      except ValueError:
-          idx = 0
-      self.set_bear_image_mode(order[idx])
+        self.set_bear_image_mode("bear_gif")
 
     def _show_bear_menu(self):
         menu = tk.Menu(self.root, tearoff=0)
-        menu.add_command(label="Bear GIF (Bear.gif)", command=lambda: self.set_bear_image_mode("bear_gif"))
-        menu.add_command(label="Eye (Eye.png)", command=lambda: self.set_bear_image_mode("eye"))
+        menu.add_command(label="Reload Bear GIF", command=lambda: self.set_bear_image_mode("bear_gif"))
         menu.add_separator()
-        menu.add_command(label="Cycle Next", command=self.cycle_bear_image)
         menu.add_command(label="Hide Bear", command=self._toggle_bear_in_editor)
         x = self.floating_bear.winfo_rootx()
         y = self.floating_bear.winfo_rooty() + self.floating_bear.winfo_height()
@@ -2841,10 +3403,15 @@ class AmelieNotepad:
         return "break"
 
 
+    def _on_bear_press_capture(self, event=None):
+        return self._focus_editor_only(event)
+
     def _focus_editor_only(self, _event=None):
         self._focus_lost_at = 0.0
         self._refocus_pending = False
 
+        prev_pos = self.text.index("insert")
+        prev_prot = self.protected_range
         saved_protected = self.protected_range
         matches = list(self.search_matches)
         if matches:
@@ -2877,8 +3444,193 @@ class AmelieNotepad:
             self.text.mark_set("insert", end)
             self.text.see(start)
             self.root.after_idle(self._reapply_protected_highlight)
+
+        if self.text.index("insert") != prev_pos or prev_prot != self.protected_range:
+            self._bear_return_target = (prev_pos, prev_prot, self.text.yview()[0])
         return "break"
 
+    def _record_bear_breadcrumb(self, index, protected_range=None, yview_frac=None):
+        try:
+            pos = self.text.index(index)
+        except tk.TclError:
+            return
+        if pos == "1.0" and not self.text.get("1.0", "1.end").strip():
+            return
+        self._bear_return_target = (pos, protected_range, yview_frac)
+        self._bear_breadcrumb_pos = pos
+        self._bear_breadcrumb_phase = False
+        self._draw_bear_breadcrumb()
+
+    def _clear_bear_breadcrumb(self):
+        if self._bear_breadcrumb_job is not None:
+            try:
+                self.root.after_cancel(self._bear_breadcrumb_job)
+            except Exception:
+                pass
+            self._bear_breadcrumb_job = None
+        self._bear_breadcrumb_pos = None
+        self._bear_breadcrumb_phase = False
+        try:
+            self.bg_canvas.delete("bear_breadcrumb")
+            self.text.tag_remove("bear_breadcrumb_dot", "1.0", tk.END)
+        except tk.TclError:
+            pass
+
+    def _start_bear_breadcrumb_blink(self):
+        if self._bear_breadcrumb_job is not None:
+            try:
+                self.root.after_cancel(self._bear_breadcrumb_job)
+            except Exception:
+                pass
+            self._bear_breadcrumb_job = None
+        self._draw_bear_breadcrumb()
+        self._bear_breadcrumb_job = self.root.after(420, self._tick_bear_breadcrumb)
+
+    def _tick_bear_breadcrumb(self):
+        self._bear_breadcrumb_job = None
+        if not self._bear_breadcrumb_pos:
+            return
+        self._bear_breadcrumb_phase = not self._bear_breadcrumb_phase
+        self._draw_bear_breadcrumb()
+        self._bear_breadcrumb_job = self.root.after(420, self._tick_bear_breadcrumb)
+
+    def _draw_bear_breadcrumb(self):
+        try:
+            self.bg_canvas.delete("bear_breadcrumb")
+            self.text.tag_remove("bear_breadcrumb_dot", "1.0", tk.END)
+        except tk.TclError:
+            pass
+        return
+
+    def _push_bear_return_checkpoint(self):
+        prev_y = self.text.yview()[0]
+        prev_insert = self.text.index("insert")
+        self._last_click_return = (prev_insert, self.protected_range, prev_y)
+        self._record_bear_breadcrumb(
+            prev_insert,
+            protected_range=self.protected_range,
+            yview_frac=prev_y,
+        )
+
+    def return_to_last_click(self):
+        target_state = self._last_click_return or self._bear_return_target
+        self._last_click_return = None
+        self._bear_return_target = None
+        self._clear_bear_breadcrumb()
+        if self.search_bar.winfo_ismapped():
+            self.hide_search(restore_text_focus=False, clear_tags=True)
+        if not target_state:
+            self.text.focus_set()
+            return "break"
+        target, saved, prev_y = (target_state + (None,))[:3]
+        try:
+            self.text.mark_set("insert", target)
+        except tk.TclError:
+            self.text.focus_set()
+            return "break"
+        self._clear_protected_highlight()
+        if saved:
+            self._apply_protected_range(*saved)
+        self.text.see(target)
+        if prev_y is not None:
+            self.text.yview_moveto(prev_y)
+            self.root.after_idle(
+                lambda y=prev_y: (self.text.yview_moveto(y), self._redraw_gutter())
+            )
+        self.text.focus_set()
+        self._force_win32_text_focus()
+        self._redraw_gutter()
+        self._update_cursor_status()
+        return "break"
+
+    def _bear_return_to_previous(self, _event=None):
+        return self.return_to_last_click()
+
+    def _on_bear_right_click(self, event=None):
+        now = time.monotonic()
+        if now - getattr(self, "_last_cube_click_at", 0.0) < 0.18:
+            return "break"
+        self._last_cube_click_at = now
+        self._snapshot_current_tab()
+        active_slot = self._cube_slots.setdefault(getattr(self, "_active_cube", "cube1"), {})
+        active_slot.update({
+            "tabs": [t.get("path") for t in self.doc_tabs if t.get("path")],
+            "active": self.current_file,
+            "protected": self.protected_range,
+            "yview": self.text.yview()[0],
+            "insert": self.text.index("insert"),
+            "spawned": True,
+        })
+        self._sync_multifile_visibility()
+
+        slot1 = self._cube_slots.setdefault("cube1", {})
+        slot2 = self._cube_slots.setdefault("cube2", {})
+        slot1["spawned"] = True
+        if not slot2.get("spawned"):
+            self._cube_slots["cube2"] = {
+                "tabs": [self.current_file] if self.current_file else [],
+                "active": self.current_file,
+                "protected": self.protected_range,
+                "yview": self.text.yview()[0],
+                "insert": self.text.index("insert"),
+                "spawned": True,
+            }
+            if self.current_file:
+                owners = getattr(self, "_cube_owners", None)
+                if owners is None:
+                    owners = {}
+                    self._cube_owners = owners
+                owners.setdefault(os.path.normcase(os.path.abspath(self.current_file)), "cube2")
+            target = "cube2"
+        else:
+            target = "cube1" if self._active_cube == "cube2" else "cube2"
+
+        self._cube_state = "cube2_active" if target == "cube2" else "cube1_multi"
+        self._restore_cube_slot(target)
+        self._tab_highlight_on = not getattr(self, "_tab_highlight_on", True)
+        self._rebuild_tab_bar()
+        return "break"
+
+    def _cube_status(self, msg):
+        return
+
+    def _ensure_cube2_row(self):
+        bar = getattr(self, "cube2_tab_bar", None)
+        if bar is not None and bar.winfo_exists():
+            if bar.winfo_ismapped():
+                bar.pack_forget()
+            bar.destroy()
+        self.cube2_tab_bar = None
+        self.cube2_row_lbl = None
+
+    def _sync_cube2_row(self):
+        self._ensure_cube2_row()
+        if getattr(self, "tab_bar", None) and self.tab_bar.winfo_exists() and hasattr(self, "_rebuild_tab_bar"):
+            self._rebuild_tab_bar()
+
+    def _restore_cube_slot(self, cube_name):
+        slot = dict(self._cube_slots[cube_name])
+        self._active_cube = cube_name
+        if slot.get("active") and slot["active"] != self.current_file and os.path.isfile(slot["active"]):
+            self.load_file(slot["active"])
+        self._clear_protected_highlight()
+        if slot.get("protected"):
+            self._apply_protected_range(*slot["protected"])
+        if slot.get("insert"):
+            try:
+                self.text.mark_set("insert", slot["insert"])
+            except tk.TclError:
+                pass
+        self.text.yview_moveto(slot.get("yview", 0.0))
+        self._sync_cube2_row()
+        self._refresh_cube_indicator_styles()
+        self._redraw_gutter()
+        self._update_cursor_status()
+
+    def _on_workspace_right_click(self, event):
+        if event.widget is getattr(self, "floating_bear", None):
+            return self.return_to_last_click()
+        return self._on_bear_right_click(event)
 
     def _line_from_gutter_y(self, y):
         idx = self.text.index(f"@5,{max(0, y)}")
@@ -2983,9 +3735,11 @@ class AmelieNotepad:
                 self.gutter.create_rectangle(0, y + 1, 3, y + h - 1, fill=s["accent"], outline="")
             is_marked = line_num in self.marked_lines
             if is_marked:
-                self.gutter.create_oval(7, y + h // 2 - 3, 13, y + h // 2 + 3, fill=s["accent"], outline="")
-            self.gutter.create_text(48, y + h // 2, text=str(line_num), anchor="e", fill=s["accent"] if is_marked else s["muted_fg"], font=self.gutter_font)
+                self.gutter.create_rectangle(6, y + 2, 10, y + h - 2, fill=s["accent"], outline="")
+                self.gutter.create_oval(14, y + h // 2 - 3, 20, y + h // 2 + 3, fill=s["accent"], outline="")
+            self.gutter.create_text(58, y + h // 2, text=str(line_num), anchor="e", fill=s["accent"] if is_marked else s["muted_fg"], font=self.gutter_font)
         self._refresh_marker_tags()
+        self._draw_bear_breadcrumb()
 
     def _on_root_paste(self, event=None):
         if self.search_bar.winfo_ismapped() and event and event.widget is not self.text:
@@ -3077,6 +3831,8 @@ class AmelieNotepad:
         return self._open_search_bar_internal()
 
     def _open_search_bar_internal(self):
+        if not self.search_bar.winfo_ismapped():
+            self._push_bear_return_checkpoint()
         self.hide_goto(restore_text_focus=False)
         self.text.tag_remove("search_hit", "1.0", tk.END)
         self.text.tag_remove("search_active", "1.0", tk.END)
@@ -3328,6 +4084,11 @@ class AmelieNotepad:
             self.hide_goto()
 
     def jump_to_line(self, line_num):
+        self._bear_return_target = (
+            self.text.index("insert"),
+            self.protected_range,
+            self.text.yview()[0],
+        )
         total_lines = int(self.text.index("end-1c").split(".")[0])
         target = max(1, min(line_num, total_lines))
         idx = f"{target}.0"
@@ -3347,13 +4108,31 @@ class AmelieNotepad:
     def _on_content_changed(self):
         self._update_title()
         self._redraw_gutter()
+    @staticmethod
+    def _shorten_filename(name, max_len=33):
+        if not name or len(name) <= max_len:
+            return name
+        root, ext = os.path.splitext(name)
+        if ext and len(ext) < max_len - 4:
+            keep = max_len - len(ext) - 1
+            head = max(4, (keep * 2) // 3)
+            tail = max(2, keep - head)
+            if len(root) > head + tail:
+                return f"{root[:head]}\u2026{root[-tail:]}{ext}"
+        keep = max_len - 1
+        head = keep // 2
+        tail = keep - head
+        return f"{name[:head]}\u2026{name[-tail:]}"
 
     def _update_title(self):
         name = os.path.basename(self.current_file) if self.current_file else "Untitled"
         dirty = "*" if self._has_unsaved_changes() else ""
+        short_name = self._shorten_filename(name, max_len=36)
         self.root.title(f"{dirty}{name} - AmelieNotepad")
-        self.title_lbl.config(text=f"AMELIE // {dirty}{name.upper()}")
-        self.status_left.config(text=f"AmelieNotepad  \u2022  {dirty}{name}")
+        self.title_lbl.config(text=f"AMELIE // {dirty}{short_name.upper()}")
+        self.status_left.config(
+            text=f"AmelieNotepad  \u2022  {dirty}{name}"
+        )
 
     def _prune_backups(self, keep=40):
         old_backups = sorted(glob.glob(os.path.join(self.backup_dir, "*.bak")), key=os.path.getmtime)[:-keep]
@@ -3366,8 +4145,10 @@ class AmelieNotepad:
     def _write_backup_text(self, content, tag="onsave"):
         if not self.current_file:
             return
+        base = os.path.basename(self.current_file)
+        if base.lower() == "readme.md":
+            return
         try:
-            base = os.path.basename(self.current_file)
             stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
             bak_path = os.path.join(self.backup_dir, f"{base}.{stamp}_{tag}.bak")
             with open(bak_path, "w", encoding="utf-8") as dst:
@@ -3399,7 +4180,69 @@ class AmelieNotepad:
         except Exception as exc:
             messagebox.showerror("Open Error", f"Could not open file:\n{exc}")
             return
-        self.current_file = os.path.abspath(filepath)
+        abs_path = os.path.abspath(filepath)
+        norm_path = os.path.normcase(abs_path)
+        active_cube = getattr(self, "_active_cube", "cube1")
+        owners = getattr(self, "_cube_owners", {})
+
+        text_exts = {
+            ".txt", ".md", ".py", ".pyw", ".js", ".ts", ".jsx", ".tsx",
+            ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".csv",
+            ".html", ".css", ".c", ".cpp", ".h", ".hpp", ".cs", ".java",
+            ".go", ".rs", ".sh", ".bat", ".ps1", ".sql", ".xml", ".log",
+        }
+        ext = os.path.splitext(norm_path)[1].lower()
+
+        if ext in text_exts:
+            if self.current_file and os.path.normcase(os.path.abspath(self.current_file)) == norm_path:
+                owners = getattr(self, "_cube_owners", None)
+                if owners is None:
+                    owners = {}
+                    self._cube_owners = owners
+                owners[norm_path] = active_cube
+                if 0 <= self.active_tab_idx < len(self.doc_tabs):
+                    self.doc_tabs[self.active_tab_idx]["cube"] = active_cube
+                self._tab_highlight_on = True
+                self._refresh_cube_indicator_styles()
+                self._rebuild_tab_bar()
+                return
+            for idx, tab in enumerate(getattr(self, "doc_tabs", [])):
+                tab_path = tab.get("path")
+                if not tab_path:
+                    continue
+                tab_norm = os.path.normcase(os.path.abspath(tab_path))
+                if tab_norm == norm_path:
+                    tab["cube"] = active_cube
+                    owners = getattr(self, "_cube_owners", None)
+                    if owners is None:
+                        owners = {}
+                        self._cube_owners = owners
+                    owners[norm_path] = active_cube
+                    self._tab_highlight_on = True
+                    self._switch_to_tab(idx)
+                    return
+
+        self.current_file = abs_path
+        norm_path = os.path.normcase(self.current_file)
+        owners = getattr(self, "_cube_owners", None)
+        if owners is None:
+            owners = {}
+            self._cube_owners = owners
+        owners[norm_path] = active_cube
+        slot = self._cube_slots.setdefault(active_cube, {})
+        slot["spawned"] = True
+        slot_tabs = list(slot.get("tabs", []))
+        if self.current_file not in slot_tabs:
+            slot_tabs.append(self.current_file)
+        slot["tabs"] = slot_tabs
+        slot["active"] = self.current_file
+        if active_cube == "cube2":
+            slot["awaiting_dependent_file"] = False
+            self._tab_highlight_on = True
+        if hasattr(self, "_sync_cube2_row"):
+            self._sync_cube2_row()
+        if hasattr(self, "_refresh_cube_indicator_styles"):
+            self._refresh_cube_indicator_styles()
         self._sync_lock_state_for_current_file()
         self._write_backup_text(content, "onopen")
         self.marked_lines.clear()
@@ -3421,13 +4264,57 @@ class AmelieNotepad:
         self.text.see("1.0")
         self._redraw_gutter()
         self._update_cursor_status()
+        if getattr(self, "_multifile_armed", False) or getattr(self, "multi_file_mode", False):
+            matched_idx = next(
+                (i for i, t in enumerate(self.doc_tabs)
+                 if t.get("path") and os.path.abspath(t["path"]) == self.current_file),
+                -1,
+            )
+            if matched_idx >= 0:
+                self.active_tab_idx = matched_idx
+                self.doc_tabs[matched_idx]["cube"] = active_cube
+                self._snapshot_current_tab()
+            elif 0 <= self.active_tab_idx < len(self.doc_tabs):
+                self.doc_tabs.append({
+                    "path": self.current_file,
+                    "cube": active_cube,
+                    "content": content,
+                    "saved_lines": list(self.saved_lines),
+                    "marked_lines": set(self.marked_lines),
+                    "protected_range": self.protected_range,
+                    "insert": self.text.index("insert"),
+                })
+                self.active_tab_idx = len(self.doc_tabs) - 1
+            else:
+                self._snapshot_current_tab()
+            self.multi_file_mode = len(self.doc_tabs) >= 2
+            if self.multi_file_mode:
+                self._multifile_armed = False
+            self._rebuild_tab_bar()
         s = self.skin
-        self.text.tag_configure("protected_hl", background=s["highlight_bg"], foreground=s["highlight_fg"])
-        self.text.tag_configure("protected_hl_blur", background=s["highlight_bg"], foreground=s["highlight_fg"])
+        self.text.tag_configure(
+            "protected_hl",
+            background=s["highlight_bg"],
+            foreground=s["highlight_fg"],
+            relief=tk.FLAT,
+            borderwidth=0,
+        )
+        self.text.tag_configure(
+            "protected_hl_blur",
+            background=s["highlight_bg"],
+            foreground=s["highlight_fg"],
+            relief=tk.FLAT,
+            borderwidth=0,
+        )
         self.text.tag_configure("marked_line", background=s["marker_row_bg"])
         self.text.tag_configure("search_hit", background=s["search_hit_bg"], foreground=s["search_hit_fg"])
         self.text.tag_configure("search_active", background=s["search_active_bg"], foreground=s["search_active_fg"])
-        if self.bear_toggle_on and self.bear_img_mode == "bear_gif" and not self._bear_gif_frames:
+        if (
+            not getattr(self, "multi_file_mode", False)
+            and self.bear_toggle_on
+            and self.bear_img_mode == "bear_gif"
+            and not self._bear_gif_frames
+        ):
             self.set_bear_image_mode(self.bear_img_mode)
 
     def restore_opened_version(self):
@@ -3467,8 +4354,6 @@ class AmelieNotepad:
         self.text.focus_force()
 
     def save_file(self, silent=False):
-        if self.file_locked and silent:
-            return
         if not self.current_file:
             path = filedialog.asksaveasfilename(title="Save File", defaultextension=".lua", filetypes=[("Lua Files", "*.lua"), ("Text Files", "*.txt"), ("All Files", "*.*")])
             if not path:
@@ -3486,7 +4371,10 @@ class AmelieNotepad:
             self._update_title()
             self._redraw_gutter()
             if not silent:
-                self._flash_save_hint(remaining=4, flash_ranges=changed_ranges or None)
+                total_lines = int(self.text.index("end-1c").split(".")[0])
+                extra_picks = random.sample(range(1, total_lines + 1), k=min(3, total_lines)) if total_lines else []
+                flash_ranges = list(changed_ranges) + [(f"{ln}.0", f"{ln}.end") for ln in extra_picks]
+                self._flash_save_hint(remaining=6, flash_ranges=flash_ranges)
         except Exception as exc:
             if not silent:
                 messagebox.showerror("Save Error", f"Could not save file:\n{exc}")
@@ -3541,7 +4429,7 @@ class AmelieNotepad:
             if not self.current_file:
                 return
         elif self._has_unsaved_changes():
-          self.save_file(silent=True)
+            self.save_file(silent=True)
 
         self._on_close()
 
@@ -3715,8 +4603,10 @@ def main():
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Amelie.AmelieNotepad.17")
     except Exception:
         pass
-    target_file = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 and os.path.isfile(sys.argv[1]) else None
-    if forward_to_existing_instance(target_file):
+    fresh = "--fresh" in sys.argv[1:]
+    args = [a for a in sys.argv[1:] if a != "--fresh"]
+    target_file = os.path.abspath(args[0]) if len(args) > 0 and os.path.isfile(args[0]) else None
+    if not fresh and forward_to_existing_instance(target_file):
         return
     root = tk.Tk()
     AmelieNotepad(root, initial_file=target_file)
