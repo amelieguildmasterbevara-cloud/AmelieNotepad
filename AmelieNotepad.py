@@ -452,6 +452,7 @@ class AmelieNotepad:
         self._last_search_match = None
         self._last_clipboard = ""
         self._undo_checkpoints = []
+        self._last_output_undo = None
         self._topmost_guard_job = None
         self._focus_lost_at = 0.0
         self._refocus_pending = False
@@ -1637,6 +1638,8 @@ class AmelieNotepad:
     def _bind_events(self):
         self.root.bind("<Control-z>", lambda e: (self._undo_checkpointed("Ctrl+Z"), "break")[1])
         self.root.bind("<Control-Z>", lambda e: (self._undo_checkpointed("Ctrl+Z"), "break")[1])
+        self.root.bind("<Alt-z>", lambda e: (self._undo_checkpointed("Alt+Z"), "break")[1])
+        self.root.bind("<Alt-Z>", lambda e: (self._undo_checkpointed("Alt+Z"), "break")[1])
         self.root.bind("<Control-o>", lambda e: (self.open_file_dialog(), "break")[1])
         self.root.bind("<Control-r>", lambda e: (self.restore_opened_version(), "break")[1])
         self.root.bind("<Control-R>", lambda e: (self.restore_opened_version(), "break")[1])
@@ -1864,9 +1867,28 @@ class AmelieNotepad:
                 self.text.tag_remove("sel", prev_start, prev_end)
                 self.text.tag_remove("protected_hl", prev_start, prev_end)
             if new_start and new_end:
+                self.protected_range = (new_start, new_end)
                 self.text.tag_add("protected_hl", new_start, new_end)
                 self.text.tag_raise("protected_hl")
+            else:
+                self.protected_range = None
             self._last_sel_range = (new_start, new_end)
+
+    def _update_drag_selection_status(self, start_idx=None, end_idx=None):
+        try:
+            if start_idx and end_idx:
+                length = len(self.text.get(start_idx, end_idx))
+            else:
+                length = len(self._selection_counts_text()) and 0
+            label = f"Selected: {length}" if length else ""
+            if label == getattr(self, "_last_status_right_label", None):
+                return
+            self._last_status_right_label = label
+            s = self.skin
+            fg = s["accent"] if label else s["text_fg"]
+            self.status_right.config(text=label, fg=fg)
+        except Exception:
+            pass
 
     def _drag_scroll_tick(self):
         self.drag_scroll_job = None
@@ -2015,7 +2037,7 @@ class AmelieNotepad:
         self.drag_last_x, self.drag_last_y = event.x, event.y
         w, h = self.text.winfo_width(), self.text.winfo_height()
         self._update_drag_selection(max(0, min(w - 1, event.x)), max(0, min(h - 1, event.y)))
-        self._update_cursor_status()
+        self.root.after_idle(self._update_cursor_status)
         if event.x > w - 10 or event.x < 10 or event.y > h - 10 or event.y < 10:
             if self.drag_scroll_job is None:
                 self.drag_scroll_job = self.root.after(16, self._drag_scroll_tick)
@@ -2122,6 +2144,7 @@ class AmelieNotepad:
             txt = self.text.get(tk.SEL_FIRST, tk.SEL_LAST)
         if txt:
             self._last_clipboard = txt
+            self._last_output_undo = None
             self._push_undo_checkpoint("copy")
             if not self._set_win32_clipboard(txt):
                 self.root.clipboard_clear()
@@ -2168,6 +2191,12 @@ class AmelieNotepad:
         start_idx = self.text.index("insert")
         self.text.insert("insert", clip_norm)
         end_idx = self.text.index("insert")
+        self._last_output_undo = {
+            "start": start_idx,
+            "end": end_idx,
+            "replaced_text": "",
+            "inserted_text": clip_norm,
+        }
         self.text.edit_separator()
         self._on_content_changed()
         self._update_cursor_status()
@@ -2212,12 +2241,39 @@ class AmelieNotepad:
         )
         if is_line_replace:
             clip = line_indent + clip_norm.lstrip(" \t")
+        elif not force_exact and self._should_preserve_paste_indent() and "\n" in clip_norm:
+            orig_indents = []
+            for ln in range(start_line, end_line + 1):
+                txt = self.text.get(f"{ln}.0", f"{ln}.end")
+                m = re.match(r"^[ \t]+", txt)
+                if m:
+                    orig_indents.append(m.group(0))
+            base_indent = line_indent or (min(orig_indents, key=len) if orig_indents else "")
+            if base_indent:
+                has_trailing_nl = clip_norm.endswith("\n")
+                parts = clip_norm.split("\n")
+                if has_trailing_nl:
+                    parts = parts[:-1]
+                fixed = [parts[0]]
+                for part in parts[1:]:
+                    if part and not part.startswith((" ", "\t")):
+                        fixed.append(base_indent + part)
+                    else:
+                        fixed.append(part)
+                clip = "\n".join(fixed) + ("\n" if has_trailing_nl else "")
 
         self._last_search_match = None
+        replaced_text = self.text.get(start, end)
         self.text.delete(start, end)
         insert_start = self.text.index(start)
         self.text.insert(insert_start, clip)
         insert_end = self.text.index(f"{insert_start}+{len(clip)}c")
+        self._last_output_undo = {
+            "start": insert_start,
+            "end": insert_end,
+            "replaced_text": replaced_text,
+            "inserted_text": clip,
+        }
         self.text.mark_set("insert", insert_end)
         self.text.edit_separator()
         if used_sel:
@@ -2502,28 +2558,26 @@ class AmelieNotepad:
     def _undo_checkpointed(self, key_label="Ctrl+Z"):
         if self.file_locked:
             return
-        before_text = self.text.get("1.0", "end-1c")
-        if self._undo_checkpoints and before_text == self._undo_checkpoints[-1]["text"]:
-            if hasattr(self, "top_hint"):
-                self.top_hint.config(text="Undo stopped at checkpoint", fg=self.skin["muted_fg"])
-                self.root.after(1400, lambda: self.top_hint.config(text="", fg=self.skin["muted_fg"]))
+
+        last_out = getattr(self, "_last_output_undo", None)
+        if last_out is None:
             return
+        self._last_output_undo = None
+
+        start, end = last_out["start"], last_out["end"]
+        replaced_text = last_out["replaced_text"]
         try:
-            self.text.edit_separator()
-            self.text.edit_undo()
+            if self.text.get(start, end) == last_out["inserted_text"]:
+                self.text.delete(start, end)
+                if replaced_text:
+                    self.text.insert(start, replaced_text)
+                self.text.mark_set("insert", start)
+                self.text.edit_separator()
+                self._clear_protected_highlight()
+                self._on_content_changed()
+                self._update_cursor_status()
         except tk.TclError:
-            return
-        after_text = self.text.get("1.0", "end-1c")
-        if self._undo_checkpoints and after_text != before_text:
-            cp = self._undo_checkpoints[-1]
-            if after_text != cp["text"] and len(after_text) < len(cp["text"]):
-                self.text.delete("1.0", tk.END)
-                self.text.insert("1.0", cp["text"])
-                self.text.mark_set("insert", cp["insert"])
-                after_text = cp["text"]
-        self._clear_protected_highlight()
-        self._on_content_changed()
-        self._update_cursor_status()
+            pass
 
     def _selection_counts_text(self):
         rng = self._get_active_protected_range()
