@@ -16,8 +16,7 @@ A fast, Ctrl+C / Ctrl+V-friendly code and text editor built around AI round-trip
 
 1. Download any GIF and name it `Bear.gif` (or `bear.gif`), then place it in your app folder.
 2. Build or place `!AmelieNotepad.exe` in your app folder (for example, `C:\Users\e546tsaz\Desktop\!AmelieNotepad\!AmelieNotepad.exe`).
-3. Put a shortcut to `!AmelieNotepad.exe` in your Startup folder (`Win+R` → `shell:startup`).
-4. Create `!AmelieNotepad.ahk` in your folder with the AutoHotkey v2 script below (requires [AutoHotkey v2](https://www.autohotkey.com/)):
+3. Create `!AmelieNotepad.ahk` in that same folder with the AutoHotkey v2 script below (requires [AutoHotkey v2](https://www.autohotkey.com/)):
 
 ```autohotkey
 #Requires AutoHotkey v2.0
