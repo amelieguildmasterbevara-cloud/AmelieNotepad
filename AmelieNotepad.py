@@ -392,6 +392,23 @@ class SkinScrollbar(tk.Canvas):
 
 
 class AmelieNotepad:
+    CORE_COLORS = {
+        "cube1": ("#c04dff", "#12061c"),
+        "cube2": ("#38e8ff", "#07131c"),
+        "ahk":   ("#61ffca", "#15141b"),
+        "py":    ("#facc15", "#090b0f"),
+        "md":    ("#ff3b8d", "#fff5fa"),
+    }
+
+    @classmethod
+    def _core_for_path(cls, path, fallback_cube="cube1"):
+        if not path:
+            return fallback_cube
+        ext = os.path.splitext(path)[1].lower().lstrip(".")
+        if ext in cls.CORE_COLORS:
+            return ext
+        return fallback_cube
+
     def __init__(self, root, initial_file=None):
         self.root = root
         self.app_dir = get_app_dir()
@@ -857,8 +874,8 @@ class AmelieNotepad:
         entry = {
             "path": self.current_file,
             "cube": existing_cube or getattr(self, "_active_cube", "cube1"),
-            "content": self.text.get("1.0", "end-1c"),
-            "saved_lines": list(self.saved_lines),
+            "core": self._core_for_path(self.current_file, existing_cube or getattr(self, "_active_cube", "cube1")),
+            "content": self.text.get("1.0", "end-1c"),            "saved_lines": list(self.saved_lines),
             "marked_lines": set(self.marked_lines),
             "protected_range": self.protected_range,
             "insert": self.text.index("insert"),
@@ -930,12 +947,14 @@ class AmelieNotepad:
             raw_label = os.path.basename(tab_path) if tab_path else "Untitled"
             label = self._shorten_filename(raw_label, max_len=10)
             tab_cube = tab.get("cube") or owners.get(tab_norm, "cube1")
-            in_cube = (tab_cube == active_cube) if tab_path else (active_cube == "cube1")
-            highlight_active = in_cube and getattr(self, "_tab_highlight_on", True)
-            if highlight_active:
-                btn_bg, btn_fg = s["highlight_bg"], s["highlight_fg"]
+            core_key = tab.get("core") or self._core_for_path(tab_path, tab_cube)
+            is_current = (i == self.active_tab_idx)
+            core_bg, core_fg = self.CORE_COLORS.get(core_key, (s["highlight_bg"], s["highlight_fg"]))
+            if is_current:
+                btn_bg, btn_fg = core_bg, core_fg
             else:
-                btn_bg, btn_fg = s["bg_panel"], s["muted_fg"]
+                btn_bg = self._blend_hex(core_bg, s["bg_panel"], 0.35)
+                btn_fg = s["text_fg"]
             btn = tk.Button(
                 parent,
                 text=label,
@@ -945,7 +964,7 @@ class AmelieNotepad:
                 bd=0,
                 padx=5,
                 pady=1,
-                font=self.ui_font_bold if in_cube else self.ui_font,
+                font=self.ui_font_bold if is_current else self.ui_font,
                 cursor="hand2",
             )
             if len(self.doc_tabs) > 1:
@@ -3654,8 +3673,8 @@ class AmelieNotepad:
 
         self._cube_state = "cube2_active" if target == "cube2" else "cube1_multi"
         self._restore_cube_slot(target)
-        self._tab_highlight_on = not getattr(self, "_tab_highlight_on", True)
-        self._rebuild_tab_bar()
+        self._tab_highlight_on = True
+        self.root.after_idle(self._rebuild_tab_bar)
         return "break"
 
     def _cube_status(self, msg):
@@ -4335,11 +4354,13 @@ class AmelieNotepad:
             if matched_idx >= 0:
                 self.active_tab_idx = matched_idx
                 self.doc_tabs[matched_idx]["cube"] = active_cube
+                self.doc_tabs[matched_idx]["core"] = self._core_for_path(self.current_file, active_cube)
                 self._snapshot_current_tab()
             elif 0 <= self.active_tab_idx < len(self.doc_tabs):
                 self.doc_tabs.append({
                     "path": self.current_file,
                     "cube": active_cube,
+                    "core": self._core_for_path(self.current_file, active_cube),
                     "content": content,
                     "saved_lines": list(self.saved_lines),
                     "marked_lines": set(self.marked_lines),
