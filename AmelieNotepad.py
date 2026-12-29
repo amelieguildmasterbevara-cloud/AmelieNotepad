@@ -1061,8 +1061,7 @@ class AmelieNotepad:
                 f"other_entries={[os.path.basename(t.get('path') or '') for t in other_entries]}"
                 f"{' | ' + extra if extra else ''}\n"
             )
-            with open(log_path, "a", encoding="utf-8") as f:
-                f.write(line)
+            return
         except Exception:
             pass
 
