@@ -2,11 +2,41 @@
 
 # AmelieNotepad
 
-A custom code and text editor CTRL-C and CTRL-V friendly all in purpose braindead slave to AI text editor. Floating bear trigger, skin-driven scrollbars, custom protected highlights, and exact fast copy paste rule setlist. v200+ — Allrounder, polished
-- Fast copy-paste workflow: Built for rapid AI-prompt/code round-trips (Ctrl+C, Ctrl+V, paste-replace, and safe clipboard handling) — pretty much from my testing I can copy or delete whatever AI tells me and don't have to think about it.
-- Minimizing the program or opening a new file saves the files as well as closing. Putting row markers btw you can jump to them by F2 or Shift F2 then locking the file lets you jump through your row markers on a locked file. You can double press the bear to open search in locked file.
-- You can get a minigame if you Ctrl-S the file; you can guess which rows mark up or try go for the jackpot.
----
-Disclaimer: Not trying to be a bloated IDE
+A fast, Ctrl+C / Ctrl+V-friendly code and text editor built around AI round-trips—featuring a floating bear trigger, skin-driven scrollbars, custom protected highlights, and strict copy/paste rules. **v200+**
 
-> - Windows Setup step: Download any gif online and name it `Bear.gif or bear.gif`. Create an Exe file. Type `shell:startup` in Explorer and add a shortcut of the exe in there. Create your favorite I need to read this book and name it README.md and place it in the folder. You're done.
+- **Fast copy-paste workflow:** Built for rapid AI prompt/code round-trips (Ctrl+C, Ctrl+V, paste-replace, and safe clipboard handling) so you can copy or swap snippets with minimal friction.
+- **Auto-save & row markers:** Minimizing, opening a new file, or closing saves your work. Add row markers to jump between them with `F2` / `Shift+F2`—even on a locked file. Double-click the bear to open search in a locked file.
+- **Ctrl+S minigame:** Pressing `Ctrl+S` can trigger a minigame where you guess which rows mark up or chase the jackpot.
+
+---
+
+> **Disclaimer:** Not trying to be a bloated IDE.
+
+## Windows Setup
+
+1. Download any GIF and name it `Bear.gif` (or `bear.gif`), then place it in your app folder.
+2. Build or place `!AmelieNotepad.exe` in your app folder (for example, `C:\Users\e546tsaz\Desktop\!AmelieNotepad\!AmelieNotepad.exe`).
+3. Put a shortcut to `!AmelieNotepad.exe` in your Startup folder (`Win+R` → `shell:startup`).
+4. Create `!AmelieNotepad.ahk` in your folder with the AutoHotkey v2 script below (requires [AutoHotkey v2](https://www.autohotkey.com/)):
+
+```autohotkey
+#Requires AutoHotkey v2.0
+#SingleInstance Force
+
+global AmelieExe := "C:\Users\e546tsaz\Desktop\!AmelieNotepad\!AmelieNotepad.exe"
+
+$F9:: {
+    ; Optional: minimize other windows to show the desktop first.
+    ; Uncomment the next lines if you want that behavior:
+    ; Send "#d"
+    ; Sleep 80
+
+    if WinExist("ahk_exe !AmelieNotepad.exe") {
+        WinShow
+        WinRestore
+        WinActivate
+        return
+    }
+
+    Run '"' AmelieExe '"'
+}
