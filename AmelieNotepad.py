@@ -1107,10 +1107,7 @@ class AmelieNotepad:
                 all_tabs[cur_key]["protected_range"] = cur_prot
 
         self._finish_cube_switch(cube_name, cur_cube, cur_prot, prev_order, all_tabs, owners)
-        if cube_name == "cube2":
-            self.open_cube2_3d_window()
-        else:
-            self.refresh_cube2_3d_window()
+        self.refresh_cube2_3d_window()
 
     CUBE_FACE_ORDER = ("FRONT", "RIGHT", "BACK", "LEFT", "TOP", "BOTTOM")
     CUBE_FACE_COLORS = {
@@ -1122,7 +1119,13 @@ class AmelieNotepad:
         "BOTTOM": "#52586b",
     }
 
-    def add_program_to_cube(self, target_path, side=None):
+    def _is_cube_full(self):
+        faces = getattr(self, "_cube_face_files", None)
+        if not isinstance(faces, dict):
+            return False
+        return all(bool(faces.get(side)) for side in self.CUBE_FACE_ORDER)
+
+    def add_program_to_cube(self, target_path, side=None, enforce_cap=False):
         if not target_path:
             return None
         abs_path = os.path.abspath(target_path)
@@ -1131,7 +1134,13 @@ class AmelieNotepad:
             faces = {k: None for k in self.CUBE_FACE_ORDER}
             self._cube_face_files = faces
         if side not in self.CUBE_FACE_ORDER:
-            side = next((k for k in ("RIGHT", "BACK", "LEFT", "TOP", "BOTTOM") if not faces.get(k)), "RIGHT")
+            side = next((k for k in self.CUBE_FACE_ORDER if not faces.get(k)), None)
+            if side is None:
+                if enforce_cap:
+                    return None
+                side = "RIGHT"
+        elif enforce_cap and faces.get(side) and faces.get(side) != abs_path:
+            return None
         faces[side] = abs_path
         self._save_settings()
         self.refresh_cube2_3d_window()
@@ -1139,14 +1148,24 @@ class AmelieNotepad:
             self._rebuild_tab_bar()
         return side
 
-    def prompt_add_cube_program(self, side=None):
+    def prompt_add_cube_program(self, side=None, enforce_cap=False):
+        parent = self._cube3d_win if getattr(self, "_cube3d_win", None) and self._cube3d_win.winfo_exists() else self.root
+        if enforce_cap:
+            if side in self.CUBE_FACE_ORDER:
+                faces = getattr(self, "_cube_face_files", {}) or {}
+                if faces.get(side):
+                    messagebox.showinfo("Cube Face Full", f"{side} is already assigned. Clear it first to replace.", parent=parent)
+                    return
+            elif self._is_cube_full():
+                messagebox.showinfo("Cube Full", "All 6 C2 cube faces are already assigned. Clear a face first.", parent=parent)
+                return
         path = filedialog.askopenfilename(
-            parent=self._cube3d_win if getattr(self, "_cube3d_win", None) and self._cube3d_win.winfo_exists() else self.root,
+            parent=parent,
             title="Add File or Program to Cube Side",
             filetypes=[("All Files", "*.*"), ("Programs & Scripts", "*.exe *.py *.bat *.ps1 *.cmd")],
         )
         if path:
-            self.add_program_to_cube(path, side=side)
+            self.add_program_to_cube(path, side=side, enforce_cap=enforce_cap)
 
     def put_file_in_cube_side(self, filepath, side=None):
         return self.add_program_to_cube(filepath, side=side)
@@ -1157,6 +1176,91 @@ class AmelieNotepad:
             faces[side] = None
             self._save_settings()
             self.refresh_cube2_3d_window()
+
+    def _cube2_file_count(self):
+        owners = getattr(self, "_cube_owners", {}) or {}
+        paths = set()
+        for tab in getattr(self, "doc_tabs", []):
+            p = tab.get("path")
+            if not p:
+                continue
+            norm = os.path.normcase(os.path.abspath(p))
+            cube = tab.get("cube") or owners.get(norm) or "cube1"
+            if cube == "cube2":
+                paths.add(norm)
+        slot_tabs = (self._cube_slots.get("cube2") or {}).get("tabs") or []
+        for p in slot_tabs:
+            if p:
+                norm = os.path.normcase(os.path.abspath(p))
+                if owners.get(norm, "cube2") == "cube2":
+                    paths.add(norm)
+        return len(paths)
+
+    def _sync_cube2_file_to_3d(self, filepath):
+        if not filepath:
+            return None
+        abs_path = os.path.abspath(filepath)
+        norm_path = os.path.normcase(abs_path)
+        faces = getattr(self, "_cube_face_files", None)
+        if not isinstance(faces, dict):
+            faces = {k: None for k in self.CUBE_FACE_ORDER}
+            self._cube_face_files = faces
+
+        for side in self.CUBE_FACE_ORDER:
+            existing = faces.get(side)
+            if existing and os.path.normcase(os.path.abspath(existing)) == norm_path:
+                return side
+
+        free_side = next((side for side in self.CUBE_FACE_ORDER if not faces.get(side)), None)
+        if free_side is None:
+            return None
+
+        faces[free_side] = abs_path
+        self._save_settings()
+        self.refresh_cube2_3d_window()
+        return free_side
+
+    def sync_cube_sides_from_tabs(self, max_sides=6):
+        faces = getattr(self, "_cube_face_files", None)
+        if not isinstance(faces, dict):
+            faces = {k: None for k in self.CUBE_FACE_ORDER}
+            self._cube_face_files = faces
+
+        readme = self._find_asset(["README.md", "readme.md"])
+        if readme and not faces.get("FRONT"):
+            faces["FRONT"] = os.path.abspath(readme)
+
+        tab_paths = []
+        seen = set()
+        for tab in getattr(self, "doc_tabs", []):
+            p = tab.get("path")
+            if not p or not os.path.isfile(p):
+                continue
+            ap = os.path.abspath(p)
+            norm = os.path.normcase(ap)
+            if norm in seen:
+                continue
+            seen.add(norm)
+            tab_paths.append(ap)
+            if len(tab_paths) >= max_sides:
+                break
+
+        order = self.CUBE_FACE_ORDER[:max_sides]
+        idx = 0
+        for side in order:
+            if side == "FRONT" and faces.get("FRONT"):
+                continue
+            while idx < len(tab_paths):
+                candidate = tab_paths[idx]
+                idx += 1
+                if os.path.normcase(candidate) == os.path.normcase(faces.get("FRONT") or "") and side != "FRONT":
+                    continue
+                faces[side] = candidate
+                break
+
+        self._save_settings()
+        self.refresh_cube2_3d_window()
+        return faces
 
     def _cube3d_face_items(self):
         faces = getattr(self, "_cube_face_files", None)
@@ -1508,7 +1612,7 @@ class AmelieNotepad:
                     self._apply_core_theme_colors()
                 self._cube_debug_log("EXIT_C2_FALLBACK", f"target={cube_name}")
                 self._rebuild_tab_bar()
-                self.open_cube2_3d_window()
+                self.refresh_cube2_3d_window()
                 return
             self.doc_tabs = []
             self.active_tab_idx = -1
@@ -1586,10 +1690,7 @@ class AmelieNotepad:
             self._apply_core_theme_colors()
         self._cube_debug_log("EXIT", f"target={cube_name}")
         self._rebuild_tab_bar()
-        if cube_name == "cube2":
-            self.open_cube2_3d_window()
-        else:
-            self.refresh_cube2_3d_window()
+        self.refresh_cube2_3d_window()
 
     def _snapshot_current_tab(self):
         self._init_multifile_state()
@@ -2176,6 +2277,8 @@ class AmelieNotepad:
             command=lambda: self._switch_cube_indicator("cube2"),
             **win_btn_style,
         )
+        self.cube2_btn.bind("<Button-3>", lambda _e: (self._switch_cube_indicator("cube2"), self.open_cube2_3d_window(), "break")[2])
+        self.cube2_btn.bind("<Button-2>", lambda _e: (self._switch_cube_indicator("cube2"), self.open_cube2_3d_window(), "break")[2])
         self.cube2_btn.pack(side=tk.RIGHT, padx=(1, 6))
         self.cube1_btn = tk.Button(
             self.title_bar,
@@ -3663,55 +3766,6 @@ class AmelieNotepad:
                 self.root.clipboard_clear()
                 self.root.clipboard_append(txt)
                 self.root.update()
-        return "break"
-
-    def _cut_protected_or_sel(self, event=None):
-        if event and event.widget in (self.search_entry, self.goto_entry):
-            return
-        if self.file_locked:
-            return "break"
-        active_range = self._get_active_protected_range()
-        if active_range:
-            start, end = active_range
-        elif self.text.tag_ranges("sel"):
-            start, end = self.text.index(tk.SEL_FIRST), self.text.index(tk.SEL_LAST)
-        else:
-            return "break"
-        if self.text.compare(start, "==", end):
-            return "break"
-        if self.text.compare(start, ">", end):
-            start, end = end, start
-
-        txt = self.text.get(start, end)
-        if txt:
-            self._last_clipboard = txt
-            self._push_undo_checkpoint("cut")
-            if not self._set_win32_clipboard(txt):
-                self.root.clipboard_clear()
-                self.root.clipboard_append(txt)
-                self.root.update()
-
-        if self._should_preserve_paste_indent():
-            self._delete_range_trim_blank_indent(start, end, keep_single_newline=False)
-        else:
-            self.text.edit_separator()
-            self.text.delete(start, end)
-            self.text.edit_separator()
-
-        self.text.mark_set("insert", start)
-        self.text.mark_set("_undo_start", start)
-        self.text.mark_gravity("_undo_start", tk.LEFT)
-        self.text.mark_set("_undo_end", start)
-        self.text.mark_gravity("_undo_end", tk.RIGHT)
-        self._last_output_undo = {
-            "start": start,
-            "end": start,
-            "replaced_text": txt,
-            "inserted_text": "",
-        }
-        self._clear_protected_highlight()
-        self._on_content_changed()
-        self._update_cursor_status()
         return "break"
 
     def _cut_protected_or_sel(self, event=None):
@@ -5299,6 +5353,20 @@ class AmelieNotepad:
             owners = {}
             self._cube_owners = owners
         assigned_cube = active_cube
+        if assigned_cube == "cube2":
+            already_in_c2 = any(
+                t.get("path")
+                and os.path.normcase(os.path.abspath(t["path"])) == norm_path
+                and (t.get("cube") or owners.get(norm_path)) == "cube2"
+                for t in getattr(self, "doc_tabs", [])
+            )
+            if not already_in_c2 and self._cube2_file_count() >= len(self.CUBE_FACE_ORDER):
+                messagebox.showinfo(
+                    "C2 Limit Reached",
+                    "Cube 2 is limited to 6 files (one per 3D cube side). Clear a cube side to add another.",
+                    parent=self.root,
+                )
+                return
         owners[norm_path] = assigned_cube
 
         text_exts = {
@@ -5334,6 +5402,7 @@ class AmelieNotepad:
         if assigned_cube == "cube2":
             slot["awaiting_dependent_file"] = False
             self._tab_highlight_on = True
+            self._sync_cube2_file_to_3d(self.current_file)
         if hasattr(self, "_sync_cube2_row"):
             self._sync_cube2_row()
         if hasattr(self, "_refresh_cube_indicator_styles"):
@@ -5427,7 +5496,7 @@ class AmelieNotepad:
                 self._multifile_armed = False
             self._rebuild_tab_bar()
             self._sync_multifile_visibility()
-            self.refresh_cube2_3d_window()
+            self.sync_cube_sides_from_tabs(max_sides=len(self.CUBE_FACE_ORDER))
         s = self.skin
         if hasattr(self, "_apply_core_theme_colors"):
             self._apply_core_theme_colors()
