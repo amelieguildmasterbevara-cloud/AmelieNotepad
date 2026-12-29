@@ -245,6 +245,65 @@ SKINS = {
 
 SKIN_ORDER = list(SKINS.keys())
 
+THEME_TAB_PALETTES = {
+    # Exclusive violet active tabs for Neon Violet skins only
+    "neon_violet_grid": {
+        "active_bg": "#6d28d9",
+        "active_fg": "#f5f3ff",
+        "active_border": "#d8b4fe",
+        "dim_bg": "#24183b",
+        "dim_fg": "#8b78ad",
+    },
+    "neon_violet_beacon": {
+        "active_bg": "#7e22ce",
+        "active_fg": "#faf5ff",
+        "active_border": "#facc15",
+        "dim_bg": "#25173d",
+        "dim_fg": "#9480b8",
+    },
+    # Distinct palettes for the other themes (no violet active tabs)
+    "aura_theme": {
+        "active_bg": "#0f766e",
+        "active_fg": "#ecfdf5",
+        "active_border": "#61ffca",
+        "dim_bg": "#1b2428",
+        "dim_fg": "#7e969c",
+    },
+    "prism_grid": {
+        "active_bg": "#15803d",
+        "active_fg": "#f0fdf4",
+        "active_border": "#00ff41",
+        "dim_bg": "#14221b",
+        "dim_fg": "#779c86",
+    },
+    "glass_veil": {
+        "active_bg": "#1d4ed8",
+        "active_fg": "#eff6ff",
+        "active_border": "#93c5fd",
+        "dim_bg": "#161e2e",
+        "dim_fg": "#7c8fae",
+    },
+    "death_veil": {
+        "active_bg": "#3f3f46",
+        "active_fg": "#fafafa",
+        "active_border": "#a1a1aa",
+        "dim_bg": "#141417",
+        "dim_fg": "#6b6b75",
+    },
+    "windows_cmd": {
+        "active_bg": "#262626",
+        "active_fg": "#f5f5f5",
+        "active_border": "#a3a3a3",
+        "dim_bg": "#121212",
+        "dim_fg": "#6e6e6e",
+    },
+}
+
+UNIVERSAL_SEARCH_MISMATCH = {
+    "bright_red_violet": {"background": "#ff006e", "foreground": "#ffffff"},
+    "frog_green_dim": {"background": "#37a84a", "foreground": "#09170b"},
+}
+
 
 
 
@@ -393,38 +452,34 @@ class SkinScrollbar(tk.Canvas):
 
 class AmelieNotepad:
     CORE_COLORS = {
-        "cube1": ("#e6d3b3", "#12061c"),
-        "cube2": ("#d4be98", "#09090b"),
-        "ahk":   ("#e6d3b3", "#12061c"),
-        "py":    ("#d4be98", "#09090b"),
-        "md":    ("#e6d3b3", "#12061c"),
+        "cube1": ("#e6d3b3", "#12061c"),  # beige / dark plum
+        "cube2": ("#38e8ff", "#07131c"),  # cyan / dark navy
     }
 
     @classmethod
-    def _core_for_path(cls, path, fallback_cube="cube1"):
-        if not path:
-            return fallback_cube
-        ext = os.path.splitext(path)[1].lower().lstrip(".")
-        if ext in cls.CORE_COLORS:
-            return ext
-        return fallback_cube
+    def _core_for_path(cls, _path, fallback_cube="cube1"):
+        return fallback_cube if fallback_cube in cls.CORE_COLORS else "cube1"
 
     def _active_core_key(self):
         fallback = getattr(self, "_active_cube", "cube1")
         if 0 <= getattr(self, "active_tab_idx", -1) < len(getattr(self, "doc_tabs", [])):
             tab = self.doc_tabs[self.active_tab_idx]
-            return tab.get("core") or self._core_for_path(tab.get("path"), tab.get("cube") or fallback)
-        return self._core_for_path(getattr(self, "current_file", None), fallback)
+            cube = tab.get("cube") or fallback
+            return cube if cube in self.CORE_COLORS else "cube1"
+        return fallback if fallback in self.CORE_COLORS else "cube1"
 
     def _apply_core_theme_colors(self):
         s = self.skin
         core_key = self._active_core_key()
         lit_hex, dim_hex = self.CORE_COLORS.get(core_key, (s["highlight_bg"], s["highlight_fg"]))
 
-        self.text.tag_configure("protected_hl", background=s["highlight_bg"], foreground=s["highlight_fg"])
-        self.text.tag_configure("protected_hl_blur", background=s["highlight_bg"], foreground=s["highlight_fg"])
-        self.text.tag_configure("search_active", background=lit_hex, foreground=dim_hex)
-        self.text.tag_configure("search_hit", background=dim_hex, foreground="#cbd5e1")
+        prot_bg = lit_hex if core_key == "cube2" else s["highlight_bg"]
+        prot_fg = dim_hex if core_key == "cube2" else s["highlight_fg"]
+        self.text.tag_configure("protected_hl", background=prot_bg, foreground=prot_fg)
+        self.text.tag_configure("protected_hl_blur", background=prot_bg, foreground=prot_fg)
+        active_bg, active_fg = (s["search_active_bg"], s["search_active_fg"]) if core_key == "cube1" else (lit_hex, dim_hex)
+        self.text.tag_configure("search_active", background=active_bg, foreground=active_fg)
+        self.text.tag_configure("search_hit", background=s["search_hit_bg"], foreground=s["search_hit_fg"])
         self._refresh_cube_indicator_styles()
 
     def __init__(self, root, initial_file=None):
@@ -508,8 +563,8 @@ class AmelieNotepad:
         self._cube_state = "idle"
         self._tab_highlight_on = True
         self._cube_slots = {
-            "cube1": {"tabs": [], "active": None, "protected": None, "yview": 0.0, "insert": "1.0", "spawned": False},
-            "cube2": {"tabs": [], "active": None, "protected": None, "yview": 0.0, "insert": "1.0", "spawned": False},
+            "cube1": {"tabs": [], "tab_entries": [], "active": None, "protected": None, "yview": 0.0, "insert": "1.0", "spawned": True},
+            "cube2": {"tabs": [], "tab_entries": [], "active": None, "protected": None, "yview": 0.0, "insert": "1.0", "spawned": True},
         }
         self._active_cube = "cube1"
         self.doc_tabs = []
@@ -559,7 +614,63 @@ class AmelieNotepad:
                 self._redraw_gutter()
                 self._update_cursor_status()
         self._snapshot_current_tab()
+        self._active_cube = "cube1"
+        if 0 <= self.active_tab_idx < len(self.doc_tabs):
+            init_tab = self.doc_tabs[self.active_tab_idx]
+            init_tab["cube"] = "cube1"
+            init_tab["core"] = self._core_for_path(self.current_file, "cube1")
+            saved_owners = self.settings.get("cube_owners", {})
+            self._cube_owners = dict(saved_owners) if isinstance(saved_owners, dict) else {}
+            if self.current_file:
+                norm_init = os.path.normcase(os.path.abspath(self.current_file))
+                self._cube_owners[norm_init] = self._cube_owners.get(norm_init) or "cube1"
+                init_tab["cube"] = self._cube_owners[norm_init]
+                self._all_doc_tabs = {norm_init: dict(init_tab)}
+        self._cube_slots["cube1"]["spawned"] = True
+        self._cube_slots["cube2"]["spawned"] = True
+        self._cube_state = "dual_active"
+
+        readme_c2 = self._find_asset(["READMECore2.txt", "ReadmeCore2.txt", "readmeCore2.txt"])
+        if readme_c2 and os.path.isfile(readme_c2):
+            abs_c2 = os.path.abspath(readme_c2)
+            norm_c2 = os.path.normcase(abs_c2)
+            self._cube_owners[norm_c2] = "cube2"
+            with open(abs_c2, "r", encoding="utf-8", errors="replace") as f:
+                c2_content = f.read()
+            c2_entry = {
+                "path": abs_c2,
+                "cube": "cube2",
+                "core": self._core_for_path(abs_c2, "cube2"),
+                "content": c2_content,
+                "opened_text": c2_content,
+                "saved_lines": c2_content.split("\n"),
+                "marked_lines": set(),
+                "protected_range": None,
+                "insert": "1.0",
+            }
+            self._cube_slots["cube2"].update({
+                "tabs": [abs_c2],
+                "tab_entries": [dict(c2_entry, marked_lines=set(), saved_lines=list(c2_entry["saved_lines"]))],
+                "active": abs_c2,
+                "protected": None,
+                "yview": 0.0,
+                "insert": "1.0",
+                "spawned": True,
+            })
+            self._all_doc_tabs[norm_c2] = dict(c2_entry, marked_lines=set(), saved_lines=list(c2_entry["saved_lines"]))
+            if not any(
+                t.get("path") and os.path.normcase(os.path.abspath(t["path"])) == norm_c2
+                for t in self.doc_tabs
+            ):
+                self.doc_tabs.append(c2_entry)
+            if self.current_file:
+                norm_c1 = os.path.normcase(os.path.abspath(self.current_file))
+                self._cube_slots["cube1"]["tabs"] = [self.current_file]
+                self._cube_slots["cube1"]["active"] = self.current_file
+
+        self._apply_core_theme_colors()
         self._sync_multifile_visibility()
+        self._circuit_pulse_on = True
 
     @property
     def skin(self):
@@ -666,6 +777,7 @@ class AmelieNotepad:
                 "window_geometry": geom or self.settings.get("window_geometry", "569x640"),
                 "locked_files": persisted_locks,
                 "locked_markers": persisted_markers,
+                "cube_owners": dict(getattr(self, "_cube_owners", {})),
             }
             with open(self.settings_path, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)
@@ -791,7 +903,6 @@ class AmelieNotepad:
         return card
 
     def _show_bear_card(self, _event=None):
-        return
         card = self._ensure_bear_card()
         s = self.skin
         card.configure(bg=s["border"])
@@ -848,62 +959,401 @@ class AmelieNotepad:
         slot = self._cube_slots.get(cube_name, {})
         return {p for p in (slot.get("tabs") or []) if isinstance(p, str) and p}
 
+    def _has_extra_cube_file(self):
+        readme_names = {"readme.md", "readmeCore2.txt".lower()}
+        for t in getattr(self, "doc_tabs", []):
+            p = t.get("path")
+            if p and os.path.basename(p).lower() not in readme_names:
+                return True
+        return False
+    def _get_theme_tab_palette(self):
+        skin_key = getattr(self, "current_skin_key", DEFAULT_SKIN)
+        if skin_key in THEME_TAB_PALETTES:
+            return THEME_TAB_PALETTES[skin_key]
+        s = self.skin
+        return {
+            "active_bg": s["highlight_bg"],
+            "active_fg": s["highlight_fg"],
+            "active_border": s["accent"],
+            "dim_bg": "#1b1c22",
+            "dim_fg": "#7a7f90",
+        }
+
     def _refresh_cube_indicator_styles(self):
-        death = SKINS["death_veil"]
         active_cube = getattr(self, "_active_cube", "cube1")
+        palette = self._get_theme_tab_palette()
+        has_extra = self._has_extra_cube_file()
         for cube_name, btn in (("cube1", getattr(self, "cube1_btn", None)), ("cube2", getattr(self, "cube2_btn", None))):
             if btn is None or not btn.winfo_exists():
                 continue
-            is_active = active_cube == cube_name
-            beech_lit = "#e6d3b3" if cube_name == "cube1" else "#d4be98"
-            dark_bg = death["bg_main"] if cube_name == "cube1" else death["bg_panel"]
+            is_active = True if not has_extra else (cube_name == active_cube)
+            active_bg = palette["active_bg"]
+            active_fg = palette["active_fg"]
+            idle_bg = palette["dim_bg"]
+            idle_fg = palette["dim_fg"]
             btn.configure(
-                bg=beech_lit if is_active else dark_bg,
-                fg="#12061c" if is_active else death["text_fg"],
-                activebackground=beech_lit,
-                activeforeground="#12061c",
+                bg=active_bg if is_active else idle_bg,
+                fg=active_fg if is_active else idle_fg,
+                activebackground=active_bg,
+                activeforeground=active_fg,
                 font=self.ui_font_bold if is_active else self.ui_font,
             )
 
+    def _pulse_core_circuit(self, duration_ms=450):
+        job = getattr(self, "_circuit_pulse_job", None)
+        if job is not None:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+        self._circuit_pulse_on = True
+        self._refresh_cube_indicator_styles()
+        self._rebuild_tab_bar()
+
+        def _settle():
+            self._circuit_pulse_job = None
+            self._circuit_pulse_on = False
+            self._refresh_cube_indicator_styles()
+            self._rebuild_tab_bar()
+
+        self._circuit_pulse_job = self.root.after(duration_ms, _settle)
+
+    def _cube_debug_log(self, event_name, extra=""):
+        try:
+            log_path = os.path.join(self.app_dir, "cube_switch_debug.log")
+            doc_summary = [
+                f"{i}:{os.path.basename(t.get('path') or '?')}@{t.get('cube')}"
+                for i, t in enumerate(getattr(self, "doc_tabs", []))
+            ]
+            s1 = (self._cube_slots.get("cube1") or {}).get("tabs") or []
+            s2 = (self._cube_slots.get("cube2") or {}).get("tabs") or []
+            other_name = "cube2" if getattr(self, "_active_cube", "cube1") == "cube1" else "cube1"
+            other_slot = self._cube_slots.get(other_name) or {}
+            other_entries = other_slot.get("tab_entries") or []
+            core_picked = getattr(self, "_cube_choice_confirmed", False)
+            gate_state = getattr(self, "_last_open_gate_status", "idle")
+            cube_state = getattr(self, "_cube_state", None)
+            locked = getattr(self, "file_locked", False)
+            s1_act = os.path.basename((self._cube_slots.get("cube1") or {}).get("active") or "") or "None"
+            s2_act = os.path.basename((self._cube_slots.get("cube2") or {}).get("active") or "") or "None"
+            readme_names = {"readme.md", "readmeCore2.txt".lower()}
+            all_paths = [
+                os.path.basename(t.get("path") or "").lower()
+                for t in getattr(self, "doc_tabs", [])
+                if t.get("path")
+            ]
+            extra_files = [p for p in all_paths if p not in readme_names]
+            has_extra = bool(extra_files)
+            active_cube = getattr(self, "_active_cube", "cube1")
+            c1_lit = True if not has_extra else (active_cube == "cube1")
+            c2_lit = True if not has_extra else (active_cube == "cube2")
+            readme_pair_locked = not has_extra
+            line = (
+                f"{datetime.datetime.now().strftime('%H:%M:%S.%f')[:-3]} "
+                f"[{event_name}] state={cube_state} active={active_cube} "
+                f"picked={core_picked} gate={gate_state} locked={locked} "
+                f"extra={has_extra} c1_lit={c1_lit} c2_lit={c2_lit} readme_lock={readme_pair_locked} "
+                f"idx={getattr(self, 'active_tab_idx', -1)} "
+                f"file={os.path.basename(self.current_file or '') or 'None'} "
+                f"s1_act={s1_act} s2_act={s2_act} "
+                f"tabs={doc_summary} s1={[os.path.basename(p) for p in s1]} "
+                f"s2={[os.path.basename(p) for p in s2]} "
+                f"other_entries={[os.path.basename(t.get('path') or '') for t in other_entries]}"
+                f"{' | ' + extra if extra else ''}\n"
+            )
+            with open(log_path, "a", encoding="utf-8") as f:
+                f.write(line)
+        except Exception:
+            pass
+
     def _switch_cube_indicator(self, cube_name):
-      if cube_name not in ("cube1", "cube2"):
-          return
-      self._snapshot_current_tab()
-      active_slot = self._cube_slots.setdefault(getattr(self, "_active_cube", "cube1"), {})
-      active_slot.update({
-          "tabs": [t.get("path") for t in self.doc_tabs if t.get("path")],
-          "active": self.current_file,
-          "protected": self.protected_range,
-          "yview": self.text.yview()[0],
-          "insert": self.text.index("insert"),
-          "spawned": True,
-      })
-      self._sync_multifile_visibility()
-      slot = self._cube_slots.setdefault(cube_name, {})
-      slot["spawned"] = True
-      self._cube_state = "cube2_active" if cube_name == "cube2" else "cube1_multi"
-      self._restore_cube_slot(cube_name)
-      self._tab_highlight_on = True
-      if hasattr(self, "_apply_core_theme_colors"):
-          self._apply_core_theme_colors()
-      self._rebuild_tab_bar()
+        if cube_name not in ("cube1", "cube2"):
+            return
+        self._cube_debug_log("ENTER", f"target={cube_name}")
+        self._init_multifile_state()
+        self._snapshot_current_tab()
+        prev_order = []
+        prev_seen = set()
+        for t in list(getattr(self, "doc_tabs", [])):
+            p = t.get("path")
+            key = os.path.normcase(os.path.abspath(p)) if p else f"__untitled_{id(t)}"
+            if key in prev_seen:
+                continue
+            prev_seen.add(key)
+            prev_order.append(key)
+
+        all_tabs = getattr(self, "_all_doc_tabs", {})
+        owners = getattr(self, "_cube_owners", {})
+        self.protected_range = None
+        self._last_protected_range = None
+        self._last_search_match = None
+        self.text.tag_remove("protected_hl", "1.0", tk.END)
+        self.text.tag_remove("protected_hl_blur", "1.0", tk.END)
+        self.text.tag_remove("search_active", "1.0", tk.END)
+        self.text.tag_remove("save_flash", "1.0", tk.END)
+        self.text.tag_remove("sel", "1.0", tk.END)
+        cur_cube = getattr(self, "_active_cube", "cube1")
+        for t in self.doc_tabs:
+            p = t.get("path")
+            norm_p = os.path.normcase(os.path.abspath(p)) if p else ""
+            key = norm_p or f"__untitled_{id(t)}"
+            pinned = owners.get(norm_p) or t.get("cube") or cur_cube
+            if norm_p:
+                owners[norm_p] = pinned
+            all_tabs[key] = dict(
+                t,
+                cube=pinned,
+                marked_lines=set(t.get("marked_lines", ())),
+                saved_lines=list(t.get("saved_lines", [])),
+            )
+        self._cube_owners = owners
+        self._all_doc_tabs = all_tabs
+
+        cur_prot = self.protected_range
+        if 0 <= self.active_tab_idx < len(self.doc_tabs):
+            self.doc_tabs[self.active_tab_idx]["protected_range"] = cur_prot
+            cur_tab = self.doc_tabs[self.active_tab_idx]
+            cur_key = os.path.normcase(os.path.abspath(cur_tab["path"])) if cur_tab.get("path") else f"__untitled_{id(cur_tab)}"
+            if cur_key in all_tabs:
+                all_tabs[cur_key]["protected_range"] = cur_prot
+
+        owners = getattr(self, "_cube_owners", {})
+
+        def _dedupe_entries(entries, target_cube):
+            seen = {}
+            ordered = []
+            for t in entries:
+                p = t.get("path")
+                norm_p = os.path.normcase(os.path.abspath(p)) if p else ""
+                key = norm_p or f"__untitled_{id(t)}"
+                pinned_cube = (
+                    owners.get(norm_p)
+                    or all_tabs.get(key, {}).get("cube")
+                    or t.get("cube")
+                    or target_cube
+                )
+                entry = dict(
+                    t,
+                    cube=pinned_cube,
+                    marked_lines=set(t.get("marked_lines", ())),
+                    saved_lines=list(t.get("saved_lines", [])),
+                )
+                if key in seen:
+                    ordered[seen[key]] = entry
+                else:
+                    seen[key] = len(ordered)
+                    ordered.append(entry)
+            return ordered
+
+        for t in list(self.doc_tabs):
+            p = t.get("path")
+            if p and os.path.basename(p).lower() == "readme.md":
+                k = os.path.normcase(os.path.abspath(p))
+                all_tabs.setdefault(k, dict(t, cube=t.get("cube") or "cube1"))
+        self._all_doc_tabs = all_tabs
+
+        active_slot = self._cube_slots.setdefault(cur_cube, {})
+        cur_ordered = [
+            t for t in _dedupe_entries(list(self.doc_tabs), cur_cube)
+            if (t.get("cube") or cur_cube) == cur_cube
+        ]
+        active_slot.update({
+            "tabs": [t.get("path") for t in cur_ordered if t.get("path")],
+            "tab_entries": cur_ordered,
+            "active": self.current_file if (self.current_file and owners.get(os.path.normcase(os.path.abspath(self.current_file)), cur_cube) == cur_cube) else active_slot.get("active"),
+            "protected": cur_prot,
+            "yview": self.text.yview()[0],
+            "insert": self.text.index("insert"),
+            "spawned": True,
+        })
+
+        slot = self._cube_slots.setdefault(cube_name, {})
+        slot["spawned"] = True
+        self._active_cube = cube_name
+        self._cube_choice_confirmed = True
+        self._cube_state = "cube2_active" if cube_name == "cube2" else "cube1_multi"
+
+        slot_entries = _dedupe_entries(slot.get("tab_entries") or [], cube_name)
+        cube_all = _dedupe_entries(
+            [t for t in all_tabs.values() if (t.get("cube") or "cube1") == cube_name],
+            cube_name,
+        )
+        if cube_all:
+            seen_keys = {
+                (os.path.normcase(os.path.abspath(t["path"])) if t.get("path") else f"__untitled_{i}")
+                for i, t in enumerate(slot_entries)
+            }
+            for t in cube_all:
+                k = os.path.normcase(os.path.abspath(t["path"])) if t.get("path") else f"__untitled_{id(t)}"
+                if k not in seen_keys:
+                    slot_entries.append(t)
+                    seen_keys.add(k)
+        # Ensure README.md is never dropped from cube1's tab list
+        if cube_name == "cube1":
+            readme_entry = next(
+                (
+                    t for t in all_tabs.values()
+                    if t.get("path") and os.path.basename(t["path"]).lower() == "readme.md"
+                ),
+                None,
+            )
+            if readme_entry:
+                r_norm = os.path.normcase(os.path.abspath(readme_entry["path"]))
+                if not any(
+                    t.get("path") and os.path.normcase(os.path.abspath(t["path"])) == r_norm
+                    for t in slot_entries
+                ):
+                    slot_entries.insert(0, dict(readme_entry, cube="cube1"))
+
+        scoped_entries = [
+            t for t in slot_entries
+            if (t.get("cube") or cube_name) == cube_name
+        ]
+        deduped_scoped = []
+        seen_norms = set()
+        for t in scoped_entries:
+            p = t.get("path")
+            key = os.path.normcase(os.path.abspath(p)) if p else f"__untitled_{id(t)}"
+            if key in seen_norms:
+                continue
+            seen_norms.add(key)
+            deduped_scoped.append(t)
+        scoped_entries = deduped_scoped
+
+        if scoped_entries:
+            self.doc_tabs = scoped_entries
+            target_path = slot.get("active") or scoped_entries[0].get("path")
+            target_norm = os.path.normcase(os.path.abspath(target_path)) if target_path else None
+            match_idx = next(
+                (
+                    i for i, t in enumerate(self.doc_tabs)
+                    if t.get("path") and os.path.normcase(os.path.abspath(t["path"])) == target_norm
+                ),
+                0,
+            )
+            self.active_tab_idx = -1
+            target_path = slot.get("active") or scoped_entries[0].get("path")
+            self._switch_to_tab(match_idx)
+        else:
+            if cube_name == "cube2" and not slot.get("readme_loaded") and not slot.get("tabs"):
+                slot["readme_loaded"] = True
+                readme_c2 = self._find_asset(["READMECore2.txt", "ReadmeCore2.txt", "readmeCore2.txt"])
+                if readme_c2 and os.path.isfile(readme_c2):
+                    self.load_file(readme_c2)
+                    self._sync_multifile_visibility()
+                    self._tab_highlight_on = True
+                    if hasattr(self, "_apply_core_theme_colors"):
+                        self._apply_core_theme_colors()
+                    self._cube_debug_log("EXIT_C2_FALLBACK", f"target={cube_name}")
+                    self._rebuild_tab_bar()
+                    return
+            self.doc_tabs = []
+            self.active_tab_idx = -1
+
+        if 0 <= self.active_tab_idx < len(self.doc_tabs):
+            cur_tab = self.doc_tabs[self.active_tab_idx]
+            cur_tab["cube"] = cube_name
+            cur_tab["core"] = self._core_for_path(cur_tab.get("path"), cube_name)
+        self._sync_multifile_visibility()
+        self._tab_highlight_on = True
+        deduped_tabs = []
+        seen_keys = set()
+        seen_untitled = False
+        for t in self.doc_tabs:
+            p = t.get("path")
+            if not p:
+                if seen_untitled:
+                    continue
+                seen_untitled = True
+                deduped_tabs.append(t)
+                continue
+            key = os.path.normcase(os.path.abspath(p))
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            deduped_tabs.append(t)
+
+        other_cube = "cube2" if cube_name == "cube1" else "cube1"
+        other_entries = (self._cube_slots.get(other_cube) or {}).get("tab_entries") or []
+        for t in other_entries:
+            p = t.get("path")
+            if not p:
+                continue
+            key = os.path.normcase(os.path.abspath(p))
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            entry_copy = dict(t)
+            entry_copy["cube"] = other_cube
+            deduped_tabs.append(entry_copy)
+
+        by_key = {}
+        for t in deduped_tabs:
+            p = t.get("path")
+            key = os.path.normcase(os.path.abspath(p)) if p else f"__untitled_{id(t)}"
+            by_key[key] = t
+
+        merged_in_place = [by_key[k] for k in prev_order if k in by_key]
+        placed = set(prev_order)
+        for t in deduped_tabs:
+            p = t.get("path")
+            key = os.path.normcase(os.path.abspath(p)) if p else f"__untitled_{id(t)}"
+            if key not in placed:
+                placed.add(key)
+                merged_in_place.append(t)
+
+        self.doc_tabs = merged_in_place
+
+        if self.current_file:
+            cur_norm = os.path.normcase(os.path.abspath(self.current_file))
+            matched = next(
+                (
+                    i for i, t in enumerate(self.doc_tabs)
+                    if t.get("path") and os.path.normcase(os.path.abspath(t["path"])) == cur_norm
+                ),
+                None,
+            )
+            if matched is not None:
+                self.active_tab_idx = matched
+
+        if self.active_tab_idx >= len(self.doc_tabs):
+            self.active_tab_idx = max(0, len(self.doc_tabs) - 1)
+
+        if hasattr(self, "_apply_core_theme_colors"):
+            self._apply_core_theme_colors()
+        self._cube_debug_log("EXIT", f"target={cube_name}")
+        self._rebuild_tab_bar()
 
     def _snapshot_current_tab(self):
         self._init_multifile_state()
         existing_cube = None
+        existing_opened = self.opened_text
         if 0 <= self.active_tab_idx < len(self.doc_tabs):
-           cur_tab = self.doc_tabs[self.active_tab_idx]
-           if cur_tab.get("path") == self.current_file:
-               existing_cube = cur_tab.get("cube")
+            cur_tab = self.doc_tabs[self.active_tab_idx]
+            if cur_tab.get("path") == self.current_file:
+                existing_cube = cur_tab.get("cube")
+            if "opened_text" in cur_tab:
+                existing_opened = cur_tab["opened_text"]
         entry = {
             "path": self.current_file,
             "cube": existing_cube or getattr(self, "_active_cube", "cube1"),
             "core": self._core_for_path(self.current_file, existing_cube or getattr(self, "_active_cube", "cube1")),
-            "content": self.text.get("1.0", "end-1c"),            "saved_lines": list(self.saved_lines),
+            "content": self.text.get("1.0", "end-1c"),
+            "opened_text": existing_opened,
+            "saved_lines": list(self.saved_lines),
             "marked_lines": set(self.marked_lines),
             "protected_range": self.protected_range,
             "insert": self.text.index("insert"),
         }
+        if not entry.get("path"):
+            existing_none = [i for i, t in enumerate(self.doc_tabs) if not t.get("path")]
+            if existing_none:
+                keep_idx = existing_none[0]
+                self.doc_tabs[keep_idx] = entry
+                for dup_idx in reversed(existing_none[1:]):
+                    self.doc_tabs.pop(dup_idx)
+                self.active_tab_idx = keep_idx
+                return
         if 0 <= self.active_tab_idx < len(self.doc_tabs):
             self.doc_tabs[self.active_tab_idx] = entry
         else:
@@ -912,6 +1362,18 @@ class AmelieNotepad:
                 overflow = len(self.doc_tabs) - 12
                 del self.doc_tabs[:overflow]
             self.active_tab_idx = len(self.doc_tabs) - 1
+
+        all_tabs = getattr(self, "_all_doc_tabs", None)
+        if all_tabs is None:
+            all_tabs = {}
+            self._all_doc_tabs = all_tabs
+        p = entry.get("path")
+        key = os.path.normcase(os.path.abspath(p)) if p else f"__untitled_{self.active_tab_idx}"
+        all_tabs[key] = dict(
+            entry,
+            marked_lines=set(entry.get("marked_lines", ())),
+            saved_lines=list(entry.get("saved_lines", [])),
+        )
 
     def _open_cube2_tab(self, path):
         prev_cube = getattr(self, "_active_cube", "cube1")
@@ -962,38 +1424,72 @@ class AmelieNotepad:
             bar_w = max(370, self.root.winfo_width() - 8)
         avail_w = max(80, bar_w - 12)
 
-        def _make_tab_btn(parent, i, tab):
+        def _make_tab_btn(parent, i, tab, is_current_override=False):
             tab_path = tab.get("path")
             tab_norm = os.path.normcase(os.path.abspath(tab_path)) if tab_path else ""
             raw_label = os.path.basename(tab_path) if tab_path else "Untitled"
             label = self._shorten_filename(raw_label, max_len=12)
             death = SKINS["death_veil"]
-            tab_cube = tab.get("cube") or owners.get(tab_norm, "cube1")
-            is_current = (i == self.active_tab_idx)
+            tab_cube = owners.get(tab_norm) or tab.get("cube") or active_cube
+            if tab_norm:
+                owners[tab_norm] = tab_cube
+            tab["cube"] = tab_cube
+            core_tag = "C2" if tab_cube == "cube2" else "C1"
+            label = f"[{core_tag}] {label}"
+            is_current = (
+                (i == self.active_tab_idx)
+                or bool(is_current_override)
+                or (
+                    bool(current_norm)
+                    and bool(tab_norm)
+                    and tab_norm == current_norm
+                )
+            )
             is_dirty = tab.get("content", "").split("\n") != tab.get("saved_lines", [])
             is_locked = bool(tab_path and self._lock_key(tab_path) in self.locked_files)
-            if is_current:
-                btn_bg = "#e6d3b3" if tab_cube == "cube1" else "#d4be98"
-                btn_fg = "#12061c"
-            elif is_dirty:
-                btn_bg = "#cbb38a"
-                btn_fg = "#12061c"
-            elif is_locked:
-                btn_bg = death["bg_main"]
-                btn_fg = "#e6d3b3"
+            flash_idx = getattr(self, "_tab_flash_idx", None)
+            is_flashing = (flash_idx == i)
+            is_readme = bool(tab_path and os.path.basename(tab_path).lower() == "readme.md")
+            core_key = tab_cube if tab_cube in self.CORE_COLORS else "cube1"
+            tab["core"] = core_key
+            core_lit, core_dim = self.CORE_COLORS[core_key]
+
+            has_extra = self._has_extra_cube_file()
+            is_readme_pair = bool(
+                tab_path and os.path.basename(tab_path).lower() in ("readme.md", "readmeCore2.txt".lower())
+            )
+            if not has_extra:
+                is_active_core_tab = (bool(is_current) and (tab_cube == active_cube)) or is_readme_pair
             else:
-                btn_bg = death["bg_main"]
-                btn_fg = death["text_fg"]
+                is_active_core_tab = tab_cube == active_cube
+            palette = self._get_theme_tab_palette()
+            if is_active_core_tab:
+                btn_bg = palette["active_bg"]
+                btn_fg = palette["active_fg"]
+                border_col = palette["active_border"]
+                relief_mode = tk.SOLID
+                bd_px = 2
+                hi_px = 2
+            else:
+                btn_bg = palette["dim_bg"]
+                btn_fg = palette["dim_fg"]
+                border_col = s["gutter_divider"]
+                relief_mode = tk.FLAT
+                bd_px = 1
+                hi_px = 0
+
             btn = tk.Button(
                 parent,
                 text=label,
-                command=lambda idx=i: self._switch_to_tab(idx),
+                command=(lambda idx=i: self._switch_to_tab(idx)) if i >= 0 else (lambda p=tab_path: self.load_file(p) if p else None),
                 bg=btn_bg,
                 fg=btn_fg,
-                activebackground=death["bg_input"],
-                activeforeground=death["title_fg"],
-                bd=1 if is_current else 0,
-                relief=tk.SOLID if is_current else tk.FLAT,
+                activebackground=btn_bg,
+                activeforeground=btn_fg,
+                bd=2 if is_flashing else bd_px,
+                relief=tk.SOLID if is_flashing else relief_mode,
+                highlightthickness=hi_px,
+                highlightbackground=border_col,
                 padx=5,
                 pady=1,
                 font=self.ui_font_bold if is_current else self.ui_font,
@@ -1005,26 +1501,29 @@ class AmelieNotepad:
                 btn.bind("<Button-3>", lambda e: "break")
             return btn
 
-        used_w = 0
-        overflow_tabs = []
-        for i, tab in enumerate(self.doc_tabs):
-            btn = _make_tab_btn(self.tab_bar, i, tab)
-            btn.update_idletasks()
-            need_w = btn.winfo_reqwidth() + 6
-            if used_w + need_w <= avail_w or used_w == 0:
-                btn.pack(side=tk.LEFT, padx=(4, 2), pady=3)
-                used_w += need_w
-            else:
-                btn.destroy()
-                overflow_tabs.append((i, tab))
+        current_norm = os.path.normcase(os.path.abspath(self.current_file)) if self.current_file else ""
+        remaining_tabs = [
+            (
+                i,
+                tab,
+                (i == self.active_tab_idx)
+                or (
+                    bool(current_norm)
+                    and tab.get("path")
+                    and os.path.normcase(os.path.abspath(tab["path"])) == current_norm
+                ),
+            )
+            for i, tab in enumerate(self.doc_tabs)
+        ]
 
-        if has_primary and overflow_tabs:
+        if has_primary:
             p_avail = primary_bar.winfo_width()
             if p_avail <= 1:
                 p_avail = max(120, bar_w - 220)
             p_used = 0
-            for i, tab in overflow_tabs:
-                btn = _make_tab_btn(primary_bar, i, tab)
+            still_remaining = []
+            for i, tab, is_cur in remaining_tabs:
+                btn = _make_tab_btn(primary_bar, i, tab, is_cur)
                 btn.update_idletasks()
                 need_w = btn.winfo_reqwidth() + 6
                 if p_used + need_w <= p_avail or p_used == 0:
@@ -1032,8 +1531,48 @@ class AmelieNotepad:
                     p_used += need_w
                 else:
                     btn.destroy()
+                    still_remaining.append((i, tab, is_cur))
+            remaining_tabs = still_remaining
+
+        used_w = 0
+        for i, tab, is_cur in remaining_tabs:
+            btn = _make_tab_btn(self.tab_bar, i, tab, is_cur)
+            btn.update_idletasks()
+            need_w = btn.winfo_reqwidth() + 6
+            if used_w + need_w <= avail_w or used_w == 0:
+                btn.pack(side=tk.LEFT, padx=(4, 2), pady=3)
+                used_w += need_w
+            else:
+                btn.destroy()
 
         pass
+
+    def _animate_tab_add_cascade(self, target_idx, step=0):
+        job = getattr(self, "_tab_cascade_job", None)
+        if job is not None and step == 0:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+        if not self.doc_tabs:
+            self._tab_flash_idx = None
+            self._tab_cascade_job = None
+            self._rebuild_tab_bar()
+            return
+        if step > target_idx:
+            # Brief landing hold on the newly added tab before settling
+            self._tab_flash_idx = target_idx
+            self._tab_cascade_job = None
+            self._rebuild_tab_bar()
+            self._tab_cascade_job = self.root.after(
+                180, lambda: (setattr(self, "_tab_flash_idx", None), self._rebuild_tab_bar())
+            )
+            return
+        self._tab_flash_idx = step
+        self._rebuild_tab_bar()
+        self._tab_cascade_job = self.root.after(
+            65, lambda: self._animate_tab_add_cascade(target_idx, step + 1)
+        )
 
     def _sync_multifile_visibility(self):
         self._init_multifile_state()
@@ -1052,26 +1591,45 @@ class AmelieNotepad:
         if self.current_file and self._has_unsaved_changes():
             self.save_file(silent=True)
         self._snapshot_current_tab()
+        for t in self.doc_tabs:
+            t["protected_range"] = None
+        self.protected_range = None
+        self.text.tag_remove("protected_hl", "1.0", tk.END)
+        self.text.tag_remove("protected_hl_blur", "1.0", tk.END)
+        self.text.tag_remove("search_active", "1.0", tk.END)
+        self.text.tag_remove("save_flash", "1.0", tk.END)
+        self.text.tag_remove("sel", "1.0", tk.END)
         self.active_tab_idx = idx
         tab = self.doc_tabs[idx]
         self.current_file = tab["path"]
-        tab_cube = tab.get("cube")
-        if tab_cube in ("cube1", "cube2"):
-            self._active_cube = tab_cube
-            self._refresh_cube_indicator_styles()
+        self.opened_text = tab.get("opened_text", self.opened_text)
         self._sync_lock_state_for_current_file()
         self.text.delete("1.0", tk.END)
         self.text.insert("1.0", tab["content"])
         self.saved_lines = list(tab["saved_lines"])
         self.marked_lines = set(tab["marked_lines"])
+        saved_prot = tab.get("protected_range")
         self.protected_range = None
-        if tab["protected_range"]:
-            self._apply_protected_range(*tab["protected_range"])
+        tab_cube = tab.get("cube") or getattr(self, "_active_cube", "cube1")
+        tab["cube"] = tab_cube
+        tab["core"] = tab.get("core") or self._core_for_path(self.current_file, tab_cube)
+        if saved_prot:
+            self._apply_protected_range(*saved_prot)
         self.text.mark_set("insert", tab["insert"])
         self.text.see(tab["insert"])
+        tab_cube = tab.get("cube") or getattr(self, "_active_cube", "cube1")
+        if tab_cube in ("cube1", "cube2"):
+            self._active_cube = tab_cube
+            slot = self._cube_slots.setdefault(tab_cube, {})
+            slot["spawned"] = True
+            if self.current_file:
+                slot["active"] = self.current_file
+        if hasattr(self, "_apply_core_theme_colors"):
+            self._apply_core_theme_colors()
         self._update_title()
         self._redraw_gutter()
         self._update_cursor_status()
+        self._tab_highlight_on = True
         self._refresh_cube_indicator_styles()
         self._rebuild_tab_bar()
 
@@ -1141,7 +1699,33 @@ class AmelieNotepad:
         tab = self.doc_tabs[idx]
         if tab["content"].split("\n") != tab["saved_lines"]:
             self._save_tab_at(idx)
+        closed_path = tab.get("path")
+        closed_norm = os.path.normcase(os.path.abspath(closed_path)) if closed_path else ""
         self.doc_tabs.pop(idx)
+        if closed_norm:
+            self.doc_tabs = [
+                t for t in self.doc_tabs
+                if not (t.get("path") and os.path.normcase(os.path.abspath(t["path"])) == closed_norm)
+            ]
+            all_tabs = getattr(self, "_all_doc_tabs", None)
+            if isinstance(all_tabs, dict):
+                all_tabs.pop(closed_norm, None)
+            owners = getattr(self, "_cube_owners", None)
+            if isinstance(owners, dict):
+                owners.pop(closed_norm, None)
+            for slot in (getattr(self, "_cube_slots", {}) or {}).values():
+                if not isinstance(slot, dict):
+                    continue
+                slot["tabs"] = [
+                    p for p in (slot.get("tabs") or [])
+                    if not (p and os.path.normcase(os.path.abspath(p)) == closed_norm)
+                ]
+                slot["tab_entries"] = [
+                    t for t in (slot.get("tab_entries") or [])
+                    if not (t.get("path") and os.path.normcase(os.path.abspath(t["path"])) == closed_norm)
+                ]
+                if slot.get("active") and os.path.normcase(os.path.abspath(slot["active"])) == closed_norm:
+                    slot["active"] = slot["tabs"][0] if slot["tabs"] else None
         if not self.doc_tabs:
             self.active_tab_idx = -1
             self._multifile_armed = False
@@ -1152,6 +1736,18 @@ class AmelieNotepad:
             self.text.delete("1.0", tk.END)
             self._reset_cube2_for_single_doc()
             self._snapshot_current_tab()
+            if self.doc_tabs:
+                t0 = self.doc_tabs[0]
+                p0 = t0.get("path")
+                key0 = os.path.normcase(os.path.abspath(p0)) if p0 else "__untitled_0__"
+                self._all_doc_tabs = {
+                    key0: dict(
+                        t0,
+                        cube="cube1",
+                        marked_lines=set(t0.get("marked_lines", ())),
+                        saved_lines=list(t0.get("saved_lines", [])),
+                    )
+                }
             self._sync_multifile_visibility()
             self._update_title()
             self._redraw_gutter()
@@ -1554,6 +2150,14 @@ class AmelieNotepad:
             user32.LoadCursorW.restype = ctypes.c_void_p
             user32.SetCursor.argtypes = [ctypes.c_void_p]
             user32.SetCursor.restype = ctypes.c_void_p
+            class RECT(ctypes.Structure):
+                _fields_ = [
+                    ("left", ctypes.c_long),
+                    ("top", ctypes.c_long),
+                    ("right", ctypes.c_long),
+                    ("bottom", ctypes.c_long),
+                ]
+
             user32.GetWindowRect.argtypes = [ctypes.c_void_p, ctypes.POINTER(RECT)]
             user32.GetWindowRect.restype = ctypes.c_int
 
@@ -1565,14 +2169,6 @@ class AmelieNotepad:
             cur_nesw = user32.LoadCursorW(None, ctypes.c_void_p(IDC_SIZENESW))
             cur_we = user32.LoadCursorW(None, ctypes.c_void_p(IDC_SIZEWE))
             cur_ns = user32.LoadCursorW(None, ctypes.c_void_p(IDC_SIZENS))
-
-            class RECT(ctypes.Structure):
-                _fields_ = [
-                    ("left", ctypes.c_long),
-                    ("top", ctypes.c_long),
-                    ("right", ctypes.c_long),
-                    ("bottom", ctypes.c_long),
-                ]
 
             def _hit_test_border(h, lp):
                 rect = RECT()
@@ -1604,14 +2200,6 @@ class AmelieNotepad:
                 if rect.top <= y < rect.top + BORDER_MARGIN:
                     return HTTOP
                 if rect.bottom - BORDER_MARGIN <= y < rect.bottom:
-                    return HTBOTTOM
-                if on_left:
-                    return HTLEFT
-                if on_right:
-                    return HTRIGHT
-                if on_top:
-                    return HTTOP
-                if on_bottom:
                     return HTBOTTOM
                 return None
 
@@ -2087,15 +2675,24 @@ class AmelieNotepad:
             borderwidth=0,
         )
         self.text.tag_configure("marked_line", background=s["marker_row_bg"])
+        core_key = self._active_core_key()
+        lit_hex, dim_hex = self.CORE_COLORS.get(core_key, (s["highlight_bg"], s["highlight_fg"]))
         self.text.tag_configure("search_hit", background=s["search_hit_bg"], foreground=s["search_hit_fg"])
-        self.text.tag_configure("search_active", background=s["search_active_bg"], foreground=s["search_active_fg"])
+        self.text.tag_configure("search_active", background=lit_hex, foreground=dim_hex)
+        self.text.tag_configure("search_mismatch_bright", **UNIVERSAL_SEARCH_MISMATCH["bright_red_violet"])
+        self.text.tag_configure("search_mismatch_dim", **UNIVERSAL_SEARCH_MISMATCH["frog_green_dim"])
+        self.text.tag_raise("search_mismatch_bright")
+        self.text.tag_raise("search_mismatch_dim")
 
         target_alpha = s.get("alpha", 0.85) if use_skin_alpha else self.opacity
         self._apply_opacity(target_alpha, save=False)
 
         if self.search_bar.winfo_ismapped():
             self.update_search_matches()
-        self._refresh_cube_indicator_styles()
+        if hasattr(self, "_apply_core_theme_colors"):
+            self._apply_core_theme_colors()
+        else:
+            self._refresh_cube_indicator_styles()
         self.root.after_idle(self._redraw_gutter)
         if save:
             self._save_settings()
@@ -2344,6 +2941,11 @@ class AmelieNotepad:
             if focus_widget is None or self.root.focus_displayof() is None:
                 self._focus_lost_at = time.monotonic()
                 self._refocus_pending = True
+                self._stop_drag_scroll()
+                self.is_dragging = False
+                self.drag_anchor = None
+                self._last_drag_idx = None
+                self._drag_cleared_protected = False
                 saved_range = self.protected_range
                 if self.search_matches:
                     idx = self.current_match_idx if 0 <= self.current_match_idx < len(self.search_matches) else 0
@@ -2516,7 +3118,9 @@ class AmelieNotepad:
 
     def _drag_scroll_tick(self):
         self.drag_scroll_job = None
-        if not self.is_dragging or not self.drag_anchor:
+        if not self.is_dragging or not self.drag_anchor or not self._is_window_active():
+            self.is_dragging = False
+            self.drag_anchor = None
             return
         w, h = self.text.winfo_width(), self.text.winfo_height()
         x, y = self.drag_last_x, self.drag_last_y
@@ -2682,6 +3286,9 @@ class AmelieNotepad:
     def _on_text_mouse_up(self, _event):
         self._stop_drag_scroll()
         if not self.is_dragging:
+            self.drag_anchor = None
+            self._last_drag_idx = None
+            self._drag_cleared_protected = False
             return "break"
         prev_start, prev_end = getattr(self, "_last_sel_range", (None, None))
         self.is_dragging = False
@@ -4122,19 +4729,16 @@ class AmelieNotepad:
         core_key = self._active_core_key() if hasattr(self, "_active_core_key") else getattr(self, "_active_cube", "cube1")
         lit_hex, dim_hex = self.CORE_COLORS.get(core_key, (s["highlight_bg"], s["highlight_fg"]))
         accent_hex = s.get("accent", lit_hex)
-        if is_multi:
-            beech_bg = "#e6d3b3"
-            beech_fg = "#241911"
-            beech_soft_bg = self._blend_hex(beech_bg, s["bg_panel"], 0.34)
-            beech_soft_fg = self._blend_hex(accent_hex, s["text_fg"], 0.5)
-            self.text.tag_configure("search_hit", background=beech_soft_bg, foreground=beech_soft_fg, underline=0)
-            self.text.tag_configure("search_active", background=beech_bg, foreground=beech_fg, underline=1)
-        else:
-            self.text.tag_configure("search_hit", background=lit_hex, foreground=dim_hex, underline=0)
-            self.text.tag_configure("search_active", background=lit_hex, foreground=dim_hex, underline=0)
+        self.text.tag_configure("search_hit", background=s["search_hit_bg"], foreground=s["search_hit_fg"], underline=0)
+        active_bg, active_fg = (s["search_active_bg"], s["search_active_fg"]) if core_key == "cube1" else (lit_hex, dim_hex)
+        self.text.tag_configure("search_active", background=active_bg, foreground=active_fg, underline=0)
         self.text.tag_lower("search_hit")
         self.text.tag_lower("search_active")
         self.text.tag_lower("marked_line")
+        self.text.tag_configure("search_mismatch_bright", **UNIVERSAL_SEARCH_MISMATCH["bright_red_violet"])
+        self.text.tag_configure("search_mismatch_dim", **UNIVERSAL_SEARCH_MISMATCH["frog_green_dim"])
+        self.text.tag_raise("search_mismatch_bright")
+        self.text.tag_raise("search_mismatch_dim")
         self.text.tag_raise("protected_hl")
         if self.search_matches:
             if self.current_match_idx < 0:
@@ -4165,13 +4769,9 @@ class AmelieNotepad:
             self.text.yview_moveto((top_line - 1) / total_lines)
             self.text.see(pos)
             self.text.mark_set("insert", end_pos)
-            if len(self.search_matches) == 1:
-                self.text.tag_remove("search_hit", "1.0", tk.END)
-                self._apply_protected_range(pos, end_pos)
-            else:
-                self._clear_protected_highlight()
-                self.text.tag_add("search_active", pos, end_pos)
-                self.text.tag_raise("search_active")
+            self._clear_protected_highlight()
+            self.text.tag_add("search_active", pos, end_pos)
+            self.text.tag_raise("search_active")
             self._update_search_counter_label()
             self._schedule_gutter_redraw()
 
@@ -4298,6 +4898,13 @@ class AmelieNotepad:
         self.save_file(silent=False)
 
     def load_file(self, filepath):
+        target_cube = getattr(self, "_active_cube", "cube1")
+        if getattr(self, "_startup_complete", False) and not getattr(self, "_cube_choice_confirmed", False):
+            self._last_open_gate_status = "blocked_no_core"
+            self._cube_debug_log("OPEN_GATE", f"blocked file={os.path.basename(filepath)}")
+            return
+        self._last_open_gate_status = f"opened_{target_cube}"
+        self._cube_debug_log("OPEN_GATE", f"allowed cube={target_cube} file={os.path.basename(filepath)}")
         if self.current_file and self._has_unsaved_changes():
             self.save_file(silent=True)
         try:
@@ -4309,7 +4916,12 @@ class AmelieNotepad:
         abs_path = os.path.abspath(filepath)
         norm_path = os.path.normcase(abs_path)
         active_cube = getattr(self, "_active_cube", "cube1")
-        owners = getattr(self, "_cube_owners", {})
+        owners = getattr(self, "_cube_owners", None)
+        if owners is None:
+            owners = {}
+            self._cube_owners = owners
+        assigned_cube = active_cube
+        owners[norm_path] = assigned_cube
 
         text_exts = {
             ".txt", ".md", ".py", ".pyw", ".js", ".ts", ".jsx", ".tsx",
@@ -4320,49 +4932,27 @@ class AmelieNotepad:
         ext = os.path.splitext(norm_path)[1].lower()
 
         if ext in text_exts:
-            if self.current_file and os.path.normcase(os.path.abspath(self.current_file)) == norm_path:
-                owners = getattr(self, "_cube_owners", None)
-                if owners is None:
-                    owners = {}
-                    self._cube_owners = owners
-                owners[norm_path] = active_cube
-                if 0 <= self.active_tab_idx < len(self.doc_tabs):
-                    self.doc_tabs[self.active_tab_idx]["cube"] = active_cube
-                self._tab_highlight_on = True
-                self._refresh_cube_indicator_styles()
-                self._rebuild_tab_bar()
-                return
             for idx, tab in enumerate(getattr(self, "doc_tabs", [])):
                 tab_path = tab.get("path")
                 if not tab_path:
                     continue
                 tab_norm = os.path.normcase(os.path.abspath(tab_path))
-                if tab_norm == norm_path:
-                    tab["cube"] = active_cube
-                    owners = getattr(self, "_cube_owners", None)
-                    if owners is None:
-                        owners = {}
-                        self._cube_owners = owners
-                    owners[norm_path] = active_cube
+                if tab_norm == norm_path and (tab.get("cube") or "cube1") == assigned_cube:
                     self._tab_highlight_on = True
                     self._switch_to_tab(idx)
                     return
 
         self.current_file = abs_path
         norm_path = os.path.normcase(self.current_file)
-        owners = getattr(self, "_cube_owners", None)
-        if owners is None:
-            owners = {}
-            self._cube_owners = owners
-        owners[norm_path] = active_cube
-        slot = self._cube_slots.setdefault(active_cube, {})
+        owners[norm_path] = assigned_cube
+        slot = self._cube_slots.setdefault(assigned_cube, {})
         slot["spawned"] = True
         slot_tabs = list(slot.get("tabs", []))
         if self.current_file not in slot_tabs:
             slot_tabs.append(self.current_file)
         slot["tabs"] = slot_tabs
         slot["active"] = self.current_file
-        if active_cube == "cube2":
+        if assigned_cube == "cube2":
             slot["awaiting_dependent_file"] = False
             self._tab_highlight_on = True
         if hasattr(self, "_sync_cube2_row"):
@@ -4376,36 +4966,63 @@ class AmelieNotepad:
             total_lines = len(content.split("\n"))
             saved_marks = self.locked_markers.get(self._lock_key(self.current_file), [])
             self.marked_lines.update(ln for ln in saved_marks if 1 <= ln <= total_lines)
+        prev_protected = self.protected_range
+        if 0 <= self.active_tab_idx < len(self.doc_tabs):
+            self.doc_tabs[self.active_tab_idx]["protected_range"] = prev_protected
         self._clear_protected_highlight()
         self.hide_search()
         self.hide_goto()
         self.text.delete("1.0", tk.END)
         self.text.insert("1.0", content)
         self.opened_text = self.text.get("1.0", "end-1c")
+        if 0 <= self.active_tab_idx < len(self.doc_tabs):
+            self.doc_tabs[self.active_tab_idx]["opened_text"] = self.opened_text
         self.text.edit_reset()
         self._undo_checkpoints.clear()
         self._set_saved_snapshot()
         self._update_title()
         self.text.mark_set("insert", "1.0")
         self.text.see("1.0")
+        if 0 <= self.active_tab_idx < len(self.doc_tabs):
+            saved_prot = self.doc_tabs[self.active_tab_idx].get("protected_range")
+            if saved_prot and self.doc_tabs[self.active_tab_idx].get("path") == self.current_file:
+                self._apply_protected_range(*saved_prot)
         self._redraw_gutter()
         self._update_cursor_status()
-        if getattr(self, "_multifile_armed", False) or getattr(self, "multi_file_mode", False):
+        if True:
             matched_idx = next(
                 (i for i, t in enumerate(self.doc_tabs)
-                 if t.get("path") and os.path.abspath(t["path"]) == self.current_file),
+                 if t.get("path") and os.path.normcase(os.path.abspath(t["path"])) == norm_path),
                 -1,
             )
             if matched_idx >= 0:
                 self.active_tab_idx = matched_idx
-                self.doc_tabs[matched_idx]["cube"] = active_cube
-                self.doc_tabs[matched_idx]["core"] = self._core_for_path(self.current_file, active_cube)
+                self.doc_tabs[matched_idx]["cube"] = assigned_cube
+                self.doc_tabs[matched_idx]["core"] = self._core_for_path(self.current_file, assigned_cube)
                 self._snapshot_current_tab()
             elif 0 <= self.active_tab_idx < len(self.doc_tabs):
+                all_tabs = getattr(self, "_all_doc_tabs", {})
+                prev_tab = self.doc_tabs[self.active_tab_idx]
+                prev_path = prev_tab.get("path")
+                prev_is_readme = bool(prev_path and os.path.basename(prev_path).lower() == "readme.md")
+                if prev_is_readme:
+                    prev_key = os.path.normcase(os.path.abspath(prev_path))
+                    readme_entry = dict(
+                        prev_tab,
+                        cube=prev_tab.get("cube") or "cube1",
+                        marked_lines=set(prev_tab.get("marked_lines", ())),
+                        saved_lines=list(prev_tab.get("saved_lines", [])),
+                    )
+                    all_tabs[prev_key] = readme_entry
+                    if not any(
+                        t.get("path") and os.path.normcase(os.path.abspath(t["path"])) == prev_key
+                        for t in self.doc_tabs
+                    ):
+                        self.doc_tabs.insert(0, readme_entry)
                 self.doc_tabs.append({
                     "path": self.current_file,
-                    "cube": active_cube,
-                    "core": self._core_for_path(self.current_file, active_cube),
+                    "cube": assigned_cube,
+                    "core": self._core_for_path(self.current_file, assigned_cube),
                     "content": content,
                     "saved_lines": list(self.saved_lines),
                     "marked_lines": set(self.marked_lines),
@@ -4416,6 +5033,14 @@ class AmelieNotepad:
                     overflow = len(self.doc_tabs) - 12
                     del self.doc_tabs[:overflow]
                 self.active_tab_idx = len(self.doc_tabs) - 1
+                cur_tab = self.doc_tabs[self.active_tab_idx]
+                all_tabs[norm_path] = dict(
+                    cur_tab,
+                    cube=assigned_cube,
+                    marked_lines=set(cur_tab.get("marked_lines", ())),
+                    saved_lines=list(cur_tab.get("saved_lines", [])),
+                )
+                self._all_doc_tabs = all_tabs
             else:
                 self._snapshot_current_tab()
             self.multi_file_mode = len(self.doc_tabs) >= 2
@@ -4441,7 +5066,10 @@ class AmelieNotepad:
                 borderwidth=0,
             )
             self.text.tag_configure("search_hit", background=s["search_hit_bg"], foreground=s["search_hit_fg"])
-            self.text.tag_configure("search_active", background=s["search_active_bg"], foreground=s["search_active_fg"])
+            core_key = self._active_core_key()
+            lit_hex, dim_hex = self.CORE_COLORS.get(core_key, (s["search_active_bg"], s["search_active_fg"]))
+            active_bg, active_fg = (s["search_active_bg"], s["search_active_fg"]) if core_key == "cube1" else (lit_hex, dim_hex)
+            self.text.tag_configure("search_active", background=active_bg, foreground=active_fg)
         self.text.tag_configure("marked_line", background=s["marker_row_bg"])
         if (
             not getattr(self, "multi_file_mode", False)
@@ -4455,10 +5083,18 @@ class AmelieNotepad:
         if self.file_locked:
             messagebox.showinfo("Locked", "Unlock the file before restoring it.", parent=self.root)
             return
-        if self.opened_text is None:
+        tab_opened = None
+        if 0 <= getattr(self, "active_tab_idx", -1) < len(getattr(self, "doc_tabs", [])):
+            tab_opened = self.doc_tabs[self.active_tab_idx].get("opened_text")
+        baseline = tab_opened if tab_opened is not None else self.opened_text
+        if baseline is None and self.current_file and os.path.isfile(self.current_file):
+            with open(self.current_file, "r", encoding="utf-8", errors="replace") as f:
+                baseline = f.read()
+        if baseline is None:
             messagebox.showinfo("Restore", "Nothing to restore yet. Open a file first.", parent=self.root)
             return
-        if self.text.get("1.0", "end-1c") == self.opened_text:
+        self.opened_text = baseline
+        if self.text.get("1.0", "end-1c") == baseline:
             return
         prev_topmost = self.always_on_top
         if prev_topmost:
@@ -4477,7 +5113,7 @@ class AmelieNotepad:
         self._clear_protected_highlight()
         self.text.edit_separator()
         self.text.delete("1.0", tk.END)
-        self.text.insert("1.0", self.opened_text)
+        self.text.insert("1.0", baseline)
         self.text.edit_separator()
         self._undo_checkpoints.clear()
         self.marked_lines.clear()
@@ -4485,6 +5121,7 @@ class AmelieNotepad:
         self.text.see("1.0")
         self._on_content_changed()
         self._update_cursor_status()
+        self._snapshot_current_tab()
         self.text.focus_force()
 
     def save_file(self, silent=False):
