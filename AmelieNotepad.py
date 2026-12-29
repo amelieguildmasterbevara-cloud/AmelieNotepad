@@ -566,6 +566,26 @@ class AmelieNotepad:
                 pass
         return f"{w}x{h}"
 
+    def _on_root_configure_reflow(self, event):
+        if event.widget is not self.root:
+            return
+        w = event.width
+        if w == getattr(self, "_last_tab_reflow_w", None):
+            return
+        self._last_tab_reflow_w = w
+        job = getattr(self, "_tab_reflow_job", None)
+        if job is not None:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+        self._tab_reflow_job = self.root.after(60, self._flush_tab_reflow)
+
+    def _flush_tab_reflow(self):
+        self._tab_reflow_job = None
+        if getattr(self, "tab_bar", None) and self.tab_bar.winfo_ismapped():
+            self._rebuild_tab_bar()
+
     def _schedule_geometry_save(self, event=None):
         if event is not None and event.widget is not self.root:
             return
@@ -878,45 +898,53 @@ class AmelieNotepad:
         self._ensure_tab_bar()
         s = self.skin
         active_cube = getattr(self, "_active_cube", "cube1")
-        slot2 = self._cube_slots.get("cube2", {}) if hasattr(self, "_cube_slots") else {}
-        use_cube2 = active_cube == "cube2" and bool(slot2.get("spawned"))
+        owners = getattr(self, "_cube_owners", {})
 
-        s = self.skin
+        primary_bar = getattr(self, "primary_taskbar", None)
+        has_primary = primary_bar is not None and primary_bar.winfo_exists()
+
         for w in list(self.tab_bar.winfo_children()):
             if w is getattr(self, "multifile_box", None):
                 continue
             w.destroy()
+        if has_primary:
+            for w in list(primary_bar.winfo_children()):
+                w.destroy()
+
         self._sync_multifile_box()
-        cube_paths_norm = {
-            os.path.normcase(os.path.abspath(p))
-            for p in self._cube_tab_paths(active_cube)
-            if p
-        }
-        owners = getattr(self, "_cube_owners", {})
-        for i, tab in enumerate(self.doc_tabs):
+        self.tab_bar.update_idletasks()
+        if has_primary:
+            primary_bar.update_idletasks()
+
+        bar_w = self.tab_bar.winfo_width()
+        if bar_w <= 1:
+            bar_w = max(370, self.root.winfo_width() - 8)
+        pill_w = 0
+        if getattr(self, "multifile_box", None) and self.multifile_box.winfo_ismapped():
+            pill_w = self.multifile_box.winfo_reqwidth() + 16
+        avail_w = max(80, bar_w - pill_w - 12)
+
+        def _make_tab_btn(parent, i, tab):
             tab_path = tab.get("path")
             tab_norm = os.path.normcase(os.path.abspath(tab_path)) if tab_path else ""
             raw_label = os.path.basename(tab_path) if tab_path else "Untitled"
-            label = self._shorten_filename(raw_label, max_len=33)
-            active = (i == self.active_tab_idx)
+            label = self._shorten_filename(raw_label, max_len=10)
             tab_cube = tab.get("cube") or owners.get(tab_norm, "cube1")
             in_cube = (tab_cube == active_cube) if tab_path else (active_cube == "cube1")
             highlight_active = in_cube and getattr(self, "_tab_highlight_on", True)
             if highlight_active:
-                btn_bg = s["highlight_bg"]
-                btn_fg = s["highlight_fg"]
+                btn_bg, btn_fg = s["highlight_bg"], s["highlight_fg"]
             else:
-                btn_bg = s["bg_panel"]
-                btn_fg = s["muted_fg"]
+                btn_bg, btn_fg = s["bg_panel"], s["muted_fg"]
             btn = tk.Button(
-                self.tab_bar,
+                parent,
                 text=label,
                 command=lambda idx=i: self._switch_to_tab(idx),
                 bg=btn_bg,
                 fg=btn_fg,
                 bd=0,
-                padx=8,
-                pady=2,
+                padx=5,
+                pady=1,
                 font=self.ui_font_bold if in_cube else self.ui_font,
                 cursor="hand2",
             )
@@ -924,7 +952,36 @@ class AmelieNotepad:
                 btn.bind("<Button-3>", lambda e, idx=i: (self._close_tab_at(idx), "break")[1])
             else:
                 btn.bind("<Button-3>", lambda e: "break")
-            btn.pack(side=tk.LEFT, padx=(4, 2), pady=3)
+            return btn
+
+        used_w = 0
+        overflow_tabs = []
+        for i, tab in enumerate(self.doc_tabs):
+            btn = _make_tab_btn(self.tab_bar, i, tab)
+            btn.update_idletasks()
+            need_w = btn.winfo_reqwidth() + 6
+            if used_w + need_w <= avail_w or used_w == 0:
+                btn.pack(side=tk.LEFT, padx=(4, 2), pady=3)
+                used_w += need_w
+            else:
+                btn.destroy()
+                overflow_tabs.append((i, tab))
+
+        if has_primary and overflow_tabs:
+            p_avail = primary_bar.winfo_width()
+            if p_avail <= 1:
+                p_avail = max(120, bar_w - 220)
+            p_used = 0
+            for i, tab in overflow_tabs:
+                btn = _make_tab_btn(primary_bar, i, tab)
+                btn.update_idletasks()
+                need_w = btn.winfo_reqwidth() + 6
+                if p_used + need_w <= p_avail or p_used == 0:
+                    btn.pack(side=tk.LEFT, padx=(2, 2), pady=3)
+                    p_used += need_w
+                else:
+                    btn.destroy()
+
         self._sync_multifile_box()
 
     def _sync_multifile_visibility(self):
@@ -1156,6 +1213,41 @@ class AmelieNotepad:
         )
         self.lock_btn.pack(side=tk.LEFT, padx=(0, 6), pady=(0, 6), anchor="n")
 
+        top_action_style = {
+            "bg": s["bg_panel"],
+            "fg": s["text_fg"],
+            "activebackground": s["bg_input"],
+            "activeforeground": s["accent"],
+            "bd": 0,
+            "padx": 8,
+            "pady": 1,
+            "font": s["ui_font"],
+            "cursor": "hand2",
+        }
+        self.skin_btn = tk.Button(
+            self.title_bar,
+            text=f"Skin: {s['label']}",
+            command=self._show_skin_menu,
+            **top_action_style,
+        )
+        self.skin_btn.pack(side=tk.LEFT, padx=(0, 4))
+
+        self.save_as_btn = tk.Button(
+            self.title_bar,
+            text="Save As",
+            command=self.save_as_file,
+            **top_action_style,
+        )
+        self.save_as_btn.pack(side=tk.LEFT, padx=(0, 4))
+
+        self.opacity_btn = tk.Button(
+            self.title_bar,
+            text=f"See-Through: {int(round(self.opacity * 100))}%",
+            command=self.cycle_opacity,
+            **top_action_style,
+        )
+        self.opacity_btn.pack(side=tk.LEFT, padx=(0, 4))
+
         win_btn_style = {
             "bg": s["bg_panel"],
             "fg": s["title_fg"],
@@ -1204,25 +1296,9 @@ class AmelieNotepad:
         }
 
         self.top_buttons = []
-        for label, cmd, pad in [
-            ("Open", self.open_file_dialog, (6, 2)),
-            ("Restore (Ctrl+R)", self.restore_opened_version, 2),
-        ]:
-            b = tk.Button(self.top_bar, text=label, command=cmd, **btn_style)
-            b.pack(side=tk.LEFT, padx=pad)
-            self.top_buttons.append(b)
 
-
-        self.pin_btn = tk.Button(self.top_bar, text="Pin: ON", command=self.toggle_topmost, **btn_style)
-        self.pin_btn.pack(side=tk.LEFT, padx=2)
-
-        self.opacity_btn = tk.Button(
-            self.top_bar,
-            text=f"See-Through: {int(round(self.opacity * 100))}%",
-            command=self.cycle_opacity,
-            **btn_style,
-        )
-        self.opacity_btn.pack(side=tk.LEFT, padx=2)
+        self.primary_taskbar = tk.Frame(self.top_bar, bg=s["bg_panel"])
+        self.primary_taskbar.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(6, 4))
 
         self.bear_toggle_btn = tk.Button(
             self.top_bar,
@@ -1230,7 +1306,10 @@ class AmelieNotepad:
             command=self._toggle_bear_in_editor,
             **btn_style,
         )
-        self.bear_toggle_btn.pack(side=tk.RIGHT, padx=6)
+        self.bear_toggle_btn.pack(side=tk.RIGHT, padx=(2, 6))
+
+        self.pin_btn = tk.Button(self.top_bar, text="Pin: ON", command=self.toggle_topmost, **btn_style)
+        self.pin_btn.pack(side=tk.RIGHT, padx=2)
 
         self.top_hint = tk.Label(self.top_bar, text="", bg=s["bg_panel"], fg=s["muted_fg"], font=s["ui_font"])
         self.top_hint.pack(side=tk.RIGHT, padx=4)
@@ -1296,38 +1375,6 @@ class AmelieNotepad:
 
         self.status_left = tk.Label(self.status_bar, text="AmelieNotepad", bg=s["bg_panel"], fg=s["accent"], font=s["ui_font_bold"])
         self.status_left.pack(side=tk.LEFT, padx=(2, 8))
-
-        self.skin_btn = tk.Button(
-            self.status_bar,
-            text=f"Skin: {s['label']}",
-            command=self._show_skin_menu,
-            bg=s["bg_panel"],
-            fg=s["text_fg"],
-            activebackground=s["bg_input"],
-            activeforeground=s["accent"],
-            bd=0,
-            padx=8,
-            pady=1,
-            font=s["ui_font"],
-            cursor="hand2",
-        )
-        self.skin_btn.pack(side=tk.LEFT, padx=6)
-
-        self.save_as_btn = tk.Button(
-            self.status_bar,
-            text="Save As",
-            command=self.save_as_file,
-            bg=s["bg_panel"],
-            fg=s["text_fg"],
-            activebackground=s["bg_input"],
-            activeforeground=s["accent"],
-            bd=0,
-            padx=8,
-            pady=1,
-            font=s["ui_font"],
-            cursor="hand2",
-        )
-        self.save_as_btn.pack(side=tk.LEFT, padx=2)
 
         self.status_right = tk.Label(self.status_bar, text="", bg=s["bg_panel"], fg=s["text_fg"], font=s["ui_font"])
         self.status_right.pack(side=tk.RIGHT, padx=10)
@@ -1915,6 +1962,8 @@ class AmelieNotepad:
             btn.configure(bg=s["bg_panel"], fg=s["title_fg"], activebackground=s["bg_input"], activeforeground=s["accent"], font=self.ui_font_bold)
 
         self.top_bar.configure(bg=s["bg_panel"])
+        if hasattr(self, "primary_taskbar") and self.primary_taskbar.winfo_exists():
+            self.primary_taskbar.configure(bg=s["bg_panel"])
         self._tab_highlight_on = True
         if (getattr(self, "multi_file_mode", False) or getattr(self, "_multifile_armed", False)) and getattr(self, "tab_bar", None) is not None:
             self._rebuild_tab_bar()
@@ -2170,6 +2219,7 @@ class AmelieNotepad:
         self.root.bind("<Control-c>", self._copy_protected_or_sel)
         self.root.bind("<Escape>", self._on_escape)
         self.root.bind("<Configure>", self._schedule_geometry_save)
+        self.root.bind("<Configure>", self._on_root_configure_reflow, add="+")
         self.root.bind("<FocusOut>", self._on_root_focus_out)
         self.root.bind("<FocusIn>", self._on_root_focus_in)
 
@@ -4142,14 +4192,9 @@ class AmelieNotepad:
         return f"{name[:head]}\u2026{name[-tail:]}"
 
     def _update_title(self):
-        name = os.path.basename(self.current_file) if self.current_file else "Untitled"
-        dirty = "*" if self._has_unsaved_changes() else ""
-        short_name = self._shorten_filename(name, max_len=36)
-        self.root.title(f"{dirty}{name} - AmelieNotepad")
-        self.title_lbl.config(text=f"AMELIE // {dirty}{short_name.upper()}")
-        self.status_left.config(
-            text=f"AmelieNotepad  \u2022  {dirty}{name}"
-        )
+        self.root.title("")
+        self.title_lbl.config(text="")
+        self.status_left.config(text="")
 
     def _prune_backups(self, keep=40):
         old_backups = sorted(glob.glob(os.path.join(self.backup_dir, "*.bak")), key=os.path.getmtime)[:-keep]
