@@ -1,0 +1,355 @@
+import os
+import glob
+import datetime
+import tkinter as tk
+from tkinter import filedialog
+from tkinter import messagebox
+
+
+class FilesMixin:
+    def _set_saved_snapshot(self):
+        self.saved_lines = self.text.get("1.0", "end-1c").split("\n")
+
+    def _has_unsaved_changes(self):
+        return self.text.get("1.0", "end-1c").split("\n") != self.saved_lines
+
+    def _on_content_changed(self):
+        self._update_title()
+        self._redraw_gutter()
+
+    @staticmethod
+    def _shorten_filename(name, max_len=33):
+        if not name or len(name) <= max_len:
+            return name
+        root, ext = os.path.splitext(name)
+        if ext and len(ext) < max_len - 4:
+            keep = max_len - len(ext) - 1
+            head = max(4, (keep * 2) // 3)
+            tail = max(2, keep - head)
+            if len(root) > head + tail:
+                return f"{root[:head]}\u2026{root[-tail:]}{ext}"
+        keep = max_len - 1
+        head = keep // 2
+        tail = keep - head
+        return f"{name[:head]}\u2026{name[-tail:]}"
+
+    def _update_title(self):
+        self.root.title("")
+        self.title_lbl.config(text="")
+        self.status_left.config(text="")
+
+    def _prune_backups(self, keep=40):
+        old_backups = sorted(glob.glob(os.path.join(self.backup_dir, "*.bak")), key=os.path.getmtime)[:-keep]
+        for old_bak in old_backups:
+            try:
+                os.remove(old_bak)
+            except Exception:
+                pass
+
+    def _write_backup_text(self, content, tag="onsave"):
+        if not self.current_file:
+            return
+        base = os.path.basename(self.current_file)
+        if base.lower() == "readme.md":
+            return
+        try:
+            stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+            bak_path = os.path.join(self.backup_dir, f"{base}.{stamp}_{tag}.bak")
+            with open(bak_path, "w", encoding="utf-8") as dst:
+                dst.write(content)
+            self._prune_backups()
+        except Exception:
+            pass
+
+    def open_file_dialog(self):
+        path = filedialog.askopenfilename(title="Open File", filetypes=[("All Files", "*.*"), ("Lua & Text Files", "*.lua *.toc *.txt *.xml")])
+        if path:
+            self.load_file(path)
+
+    def save_as_file(self):
+        initial_name = os.path.basename(self.current_file) if self.current_file else ""
+        initial_dir = os.path.dirname(self.current_file) if self.current_file else self.app_dir
+        path = filedialog.asksaveasfilename(title="Save As", initialdir=initial_dir, initialfile=initial_name, filetypes=[("All Files", "*.*"), ("Lua Files", "*.lua"), ("Text Files", "*.txt")])
+        if not path:
+            return
+        self.current_file = os.path.abspath(path)
+        self.save_file(silent=False)
+
+    def load_file(self, filepath):
+        target_cube = getattr(self, "_active_cube", "cube1")
+        if getattr(self, "_startup_complete", False) and not getattr(self, "_cube_choice_confirmed", False):
+            self._last_open_gate_status = "blocked_no_core"
+            self._cube_debug_log("OPEN_GATE", f"blocked file={os.path.basename(filepath)}")
+            return
+        self._last_open_gate_status = f"opened_{target_cube}"
+        self._cube_debug_log("OPEN_GATE", f"allowed cube={target_cube} file={os.path.basename(filepath)}")
+        if self.current_file and self._has_unsaved_changes():
+            self.save_file(silent=True)
+        try:
+            with open(filepath, "r", encoding="utf-8", errors="replace") as f:
+                content = f.read()
+        except Exception as exc:
+            messagebox.showerror("Open Error", f"Could not open file:\n{exc}")
+            return
+        abs_path = os.path.abspath(filepath)
+        norm_path = os.path.normcase(abs_path)
+        active_cube = getattr(self, "_active_cube", "cube1")
+        owners = getattr(self, "_cube_owners", None)
+        if owners is None:
+            owners = {}
+            self._cube_owners = owners
+        assigned_cube = active_cube
+        if assigned_cube == "cube2":
+            already_in_c2 = any(
+                t.get("path")
+                and os.path.normcase(os.path.abspath(t["path"])) == norm_path
+                and (t.get("cube") or owners.get(norm_path)) == "cube2"
+                for t in getattr(self, "doc_tabs", [])
+            )
+            if not already_in_c2 and self._cube2_file_count() >= len(self.CUBE_FACE_ORDER):
+                messagebox.showinfo(
+                    "C2 Limit Reached",
+                    "Cube 2 is limited to 6 files (one per 3D cube side). Clear a cube side to add another.",
+                    parent=self.root,
+                )
+                return
+        owners[norm_path] = assigned_cube
+
+        text_exts = {
+            ".txt", ".md", ".py", ".pyw", ".js", ".ts", ".jsx", ".tsx",
+            ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".csv",
+            ".html", ".css", ".c", ".cpp", ".h", ".hpp", ".cs", ".java",
+            ".go", ".rs", ".sh", ".bat", ".ps1", ".sql", ".xml", ".log",
+            ".lua", ".toc",
+        }
+        ext = os.path.splitext(norm_path)[1].lower()
+
+        if ext in text_exts:
+            for idx, tab in enumerate(getattr(self, "doc_tabs", [])):
+                tab_path = tab.get("path")
+                if not tab_path:
+                    continue
+                tab_norm = os.path.normcase(os.path.abspath(tab_path))
+                if tab_norm == norm_path and (tab.get("cube") or "cube1") == assigned_cube:
+                    self._tab_highlight_on = True
+                    self._switch_to_tab(idx)
+                    return
+
+        self.current_file = abs_path
+        norm_path = os.path.normcase(self.current_file)
+        owners[norm_path] = assigned_cube
+        slot = self._cube_slots.setdefault(assigned_cube, {})
+        slot["spawned"] = True
+        slot_tabs = list(slot.get("tabs", []))
+        if self.current_file not in slot_tabs:
+            slot_tabs.append(self.current_file)
+        slot["tabs"] = slot_tabs
+        slot["active"] = self.current_file
+        if assigned_cube == "cube2":
+            slot["awaiting_dependent_file"] = False
+            self._tab_highlight_on = True
+            self._sync_cube2_file_to_3d(self.current_file)
+        if hasattr(self, "_sync_cube2_row"):
+            self._sync_cube2_row()
+        if hasattr(self, "_refresh_cube_indicator_styles"):
+            self._refresh_cube_indicator_styles()
+        self._sync_lock_state_for_current_file()
+        self._write_backup_text(content, "onopen")
+        self.marked_lines.clear()
+        if self.file_locked:
+            total_lines = len(content.split("\n"))
+            saved_marks = self.locked_markers.get(self._lock_key(self.current_file), [])
+            self.marked_lines.update(ln for ln in saved_marks if 1 <= ln <= total_lines)
+        prev_protected = self.protected_range
+        if 0 <= self.active_tab_idx < len(self.doc_tabs):
+            self.doc_tabs[self.active_tab_idx]["protected_range"] = prev_protected
+        self._clear_protected_highlight()
+        self.hide_search()
+        self.hide_goto()
+        self.text.delete("1.0", tk.END)
+        self.text.insert("1.0", content)
+        self.opened_text = self.text.get("1.0", "end-1c")
+        if 0 <= self.active_tab_idx < len(self.doc_tabs):
+            self.doc_tabs[self.active_tab_idx]["opened_text"] = self.opened_text
+        self.text.edit_reset()
+        self._undo_checkpoints.clear()
+        self._set_saved_snapshot()
+        self._update_title()
+        self.text.mark_set("insert", "1.0")
+        self.text.see("1.0")
+        if 0 <= self.active_tab_idx < len(self.doc_tabs):
+            saved_prot = self.doc_tabs[self.active_tab_idx].get("protected_range")
+            if saved_prot and self.doc_tabs[self.active_tab_idx].get("path") == self.current_file:
+                self._apply_protected_range(*saved_prot)
+        self._redraw_gutter()
+        self._update_cursor_status()
+        if True:
+            matched_idx = next(
+                (i for i, t in enumerate(self.doc_tabs)
+                 if t.get("path") and os.path.normcase(os.path.abspath(t["path"])) == norm_path),
+                -1,
+            )
+            if matched_idx >= 0:
+                self.active_tab_idx = matched_idx
+                self.doc_tabs[matched_idx]["cube"] = assigned_cube
+                self.doc_tabs[matched_idx]["core"] = self._core_for_path(self.current_file, assigned_cube)
+                self._snapshot_current_tab()
+            elif 0 <= self.active_tab_idx < len(self.doc_tabs):
+                all_tabs = getattr(self, "_all_doc_tabs", {})
+                prev_tab = self.doc_tabs[self.active_tab_idx]
+                prev_path = prev_tab.get("path")
+                prev_is_readme = bool(prev_path and os.path.basename(prev_path).lower() == "readme.md")
+                if prev_is_readme:
+                    prev_key = os.path.normcase(os.path.abspath(prev_path))
+                    readme_entry = dict(
+                        prev_tab,
+                        cube=prev_tab.get("cube") or "cube1",
+                        marked_lines=set(prev_tab.get("marked_lines", ())),
+                        saved_lines=list(prev_tab.get("saved_lines", [])),
+                    )
+                    all_tabs[prev_key] = readme_entry
+                    if not any(
+                        t.get("path") and os.path.normcase(os.path.abspath(t["path"])) == prev_key
+                        for t in self.doc_tabs
+                    ):
+                        self.doc_tabs.insert(0, readme_entry)
+                self.doc_tabs.append({
+                    "path": self.current_file,
+                    "cube": assigned_cube,
+                    "core": self._core_for_path(self.current_file, assigned_cube),
+                    "content": content,
+                    "saved_lines": list(self.saved_lines),
+                    "marked_lines": set(self.marked_lines),
+                    "protected_range": self.protected_range,
+                    "insert": self.text.index("insert"),
+                })
+                if len(self.doc_tabs) > 12:
+                    overflow = len(self.doc_tabs) - 12
+                    del self.doc_tabs[:overflow]
+                self.active_tab_idx = len(self.doc_tabs) - 1
+                cur_tab = self.doc_tabs[self.active_tab_idx]
+                all_tabs[norm_path] = dict(
+                    cur_tab,
+                    cube=assigned_cube,
+                    marked_lines=set(cur_tab.get("marked_lines", ())),
+                    saved_lines=list(cur_tab.get("saved_lines", [])),
+                )
+                self._all_doc_tabs = all_tabs
+            else:
+                self._snapshot_current_tab()
+            self.multi_file_mode = len(self.doc_tabs) >= 2
+            if self.multi_file_mode:
+                self._multifile_armed = False
+            self._rebuild_tab_bar()
+            self._sync_multifile_visibility()
+            self.sync_cube_sides_from_tabs(max_sides=len(self.CUBE_FACE_ORDER))
+        s = self.skin
+        if hasattr(self, "_apply_core_theme_colors"):
+            self._apply_core_theme_colors()
+        else:
+            self.text.tag_configure(
+                "protected_hl",
+                background=s["highlight_bg"],
+                foreground=s["highlight_fg"],
+                relief=tk.FLAT,
+                borderwidth=0,
+            )
+            self.text.tag_configure(
+                "protected_hl_blur",
+                background=s["highlight_bg"],
+                foreground=s["highlight_fg"],
+                relief=tk.FLAT,
+                borderwidth=0,
+            )
+            self.text.tag_configure("search_hit", background=s["search_hit_bg"], foreground=s["search_hit_fg"])
+            core_key = self._active_core_key()
+            lit_hex, dim_hex = self.CORE_COLORS.get(core_key, (s["search_active_bg"], s["search_active_fg"]))
+            active_bg, active_fg = (s["search_active_bg"], s["search_active_fg"]) if core_key == "cube1" else (lit_hex, dim_hex)
+            self.text.tag_configure("search_active", background=active_bg, foreground=active_fg)
+        self.text.tag_configure("marked_line", background=s["marker_row_bg"])
+        if (
+            not getattr(self, "multi_file_mode", False)
+            and self.bear_toggle_on
+            and self.bear_img_mode == "bear_gif"
+            and not self._bear_gif_frames
+        ):
+            self.set_bear_image_mode(self.bear_img_mode)
+
+    def restore_opened_version(self):
+        if self.file_locked:
+            messagebox.showinfo("Locked", "Unlock the file before restoring it.", parent=self.root)
+            return
+        tab_opened = None
+        if 0 <= getattr(self, "active_tab_idx", -1) < len(getattr(self, "doc_tabs", [])):
+            tab_opened = self.doc_tabs[self.active_tab_idx].get("opened_text")
+        baseline = tab_opened if tab_opened is not None else self.opened_text
+        if baseline is None and self.current_file and os.path.isfile(self.current_file):
+            with open(self.current_file, "r", encoding="utf-8", errors="replace") as f:
+                baseline = f.read()
+        if baseline is None:
+            messagebox.showinfo("Restore", "Nothing to restore yet. Open a file first.", parent=self.root)
+            return
+        self.opened_text = baseline
+        if self.text.get("1.0", "end-1c") == baseline:
+            return
+        prev_topmost = self.always_on_top
+        if prev_topmost:
+            self._apply_topmost(False, save=False)
+        try:
+            confirmed = messagebox.askyesno(
+                "Restore opened version",
+                "Replace everything with the version from when you opened this file?\n\nYour edits since then will be replaced (Ctrl+Z brings them back).",
+                parent=self.root,
+            )
+        finally:
+            if prev_topmost:
+                self._apply_topmost(True, save=False)
+        if not confirmed:
+            return
+        self._clear_protected_highlight()
+        self.text.edit_separator()
+        self.text.delete("1.0", tk.END)
+        self.text.insert("1.0", baseline)
+        self.text.edit_separator()
+        self._undo_checkpoints.clear()
+        self.marked_lines.clear()
+        self.text.mark_set("insert", "1.0")
+        self.text.see("1.0")
+        self._on_content_changed()
+        self._update_cursor_status()
+        self._snapshot_current_tab()
+        self.text.focus_force()
+
+    def save_file(self, silent=False):
+        if not self.current_file:
+            path = filedialog.asksaveasfilename(title="Save File", defaultextension=".lua", filetypes=[("Lua Files", "*.lua"), ("Text Files", "*.txt"), ("All Files", "*.*")])
+            if not path:
+                return
+            self.current_file = os.path.abspath(path)
+        try:
+            content = self.text.get("1.0", "end-1c")
+            os.makedirs(os.path.dirname(self.current_file), exist_ok=True)
+            with open(self.current_file, "w", encoding="utf-8", newline="") as f:
+                f.write(content)
+                f.flush()
+                os.fsync(f.fileno())
+            changed_ranges = self._get_manipulated_ranges()
+            self._set_saved_snapshot()
+            self._update_title()
+            self._redraw_gutter()
+            if not silent and changed_ranges:
+                self._flash_save_hint(remaining=4, flash_ranges=changed_ranges)
+        except Exception as exc:
+            if not silent:
+                messagebox.showerror("Save Error", f"Could not save file:\n{exc}")
+
+    def _get_manipulated_ranges(self):
+        total_lines = int(self.text.index("end-1c").split(".")[0])
+        saved_len = len(self.saved_lines)
+        ranges = []
+        for line_no in range(1, total_lines + 1):
+            cur_line = self.text.get(f"{line_no}.0", f"{line_no}.end")
+            idx = line_no - 1
+            if idx >= saved_len or cur_line != self.saved_lines[idx]:
+                ranges.append((f"{line_no}.0", f"{line_no}.end"))
+        return ranges

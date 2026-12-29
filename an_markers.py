@@ -1,0 +1,160 @@
+class MarkersMixin:
+    def _on_jump_marked_next(self, _event=None):
+        if self.root.focus_displayof() is None:
+            return
+        self.jump_to_marked_line(1)
+        return "break"
+
+    def _on_jump_marked_prev(self, _event=None):
+        if self.root.focus_displayof() is None:
+            return
+        self.jump_to_marked_line(-1)
+        return "break"
+
+    def jump_to_marked_line(self, direction=1):
+        total_lines = int(self.text.index("end-1c").split(".")[0])
+        marks = sorted(ln for ln in self.marked_lines if 1 <= ln <= total_lines)
+        if not marks and self.file_locked and self.current_file:
+            cached = self.locked_markers.get(self._lock_key(self.current_file), [])
+            marks = sorted(ln for ln in cached if 1 <= ln <= total_lines)
+            if marks:
+                self.marked_lines.update(marks)
+        if not marks:
+            return
+        cur = int(self.text.index("insert").split(".")[0])
+        if direction >= 0:
+            candidates = [ln for ln in marks if ln > cur]
+            target = candidates[0] if candidates else marks[0]
+        else:
+            candidates = [ln for ln in marks if ln < cur]
+            target = candidates[-1] if candidates else marks[-1]
+        self.jump_to_line(target)
+
+    def _schedule_gutter_redraw(self):
+        if getattr(self, "_gutter_job", None) is not None:
+            return
+        self._gutter_job = self.root.after_idle(self._flush_gutter_redraw)
+
+    def _flush_gutter_redraw(self):
+        self._gutter_job = None
+        self._redraw_gutter()
+
+    def _cube_status(self, msg):
+        return
+
+    def _line_from_gutter_y(self, y):
+        idx = self.text.index(f"@5,{max(0, y)}")
+        return int(idx.split(".")[0])
+
+    def _on_gutter_click(self, event):
+        line_num = self._line_from_gutter_y(event.y)
+        if line_num in self.marked_lines:
+            self.marked_lines.remove(line_num)
+        else:
+            self.marked_lines.add(line_num)
+            self.marker_anchor = line_num
+        self._sync_locked_markers_cache()
+        self._redraw_gutter()
+        return "break"
+
+    def _on_gutter_shift_click(self, event):
+        target = self._line_from_gutter_y(event.y)
+        anchor = self.marker_anchor or int(self.text.index("insert").split(".")[0])
+        lo, hi = sorted((anchor, target))
+        total_lines = int(self.text.index("end-1c").split(".")[0])
+        hi = min(hi, total_lines)
+        self.marked_lines.update(range(lo, hi + 1))
+        self.marker_anchor = target
+        self._sync_locked_markers_cache()
+        self._redraw_gutter()
+        return "break"
+
+    def _markers_locked(self):
+        if not self.file_locked or not self.current_file:
+            return False
+        return self._lock_key(self.current_file) in self.locked_markers
+
+    def _can_remove_markers(self):
+        return not self._markers_locked()
+
+    def _toggle_marker_at_cursor(self):
+        line_num = int(self.text.index("insert").split(".")[0])
+        if line_num in self.marked_lines:
+            if not self._can_remove_markers():
+                return
+            self.marked_lines.remove(line_num)
+        else:
+            self.marked_lines.add(line_num)
+            self.marker_anchor = line_num
+        self._sync_locked_markers_cache()
+        self._redraw_gutter()
+
+    def _mark_range_to_cursor(self):
+        if self._markers_locked():
+            return
+        cur = int(self.text.index("insert").split(".")[0])
+        anchor = self.marker_anchor if self.marker_anchor else 1
+        lo, hi = sorted((anchor, cur))
+        total_lines = int(self.text.index("end-1c").split(".")[0])
+        self.marked_lines.update(range(max(1, lo), min(total_lines, hi) + 1))
+        self._redraw_gutter()
+
+    def keep_lines_up_to_cursor_and_mark_rest(self, end_line=5000):
+        if self._markers_locked():
+            return
+        cur = int(self.text.index("insert").split(".")[0])
+        total_lines = int(self.text.index("end-1c").split(".")[0])
+        start = min(cur + 1, total_lines)
+        stop = min(end_line, total_lines)
+        if start <= stop:
+            self.marked_lines.update(range(start, stop + 1))
+            self.marker_anchor = cur
+            self._redraw_gutter()
+
+    def _refresh_marker_tags(self):
+        total_lines = int(self.text.index("end-1c").split(".")[0])
+        valid = {ln for ln in self.marked_lines if 1 <= ln <= total_lines}
+        self.marked_lines = valid
+        prev = getattr(self, "_applied_marker_lines", set())
+        if valid == prev:
+            return
+        for ln in prev - valid:
+            self.text.tag_remove("marked_line", f"{ln}.0", f"{ln}.end+1c")
+        for ln in valid - prev:
+            self.text.tag_add("marked_line", f"{ln}.0", f"{ln}.end+1c")
+        self._applied_marker_lines = set(valid)
+        self.text.tag_lower("marked_line")
+
+    def _sync_locked_markers_cache(self):
+        if not self.current_file:
+            return
+        key = self._lock_key(self.current_file)
+        if key in self.locked_files:
+            if self.marked_lines:
+                self.locked_markers[key] = sorted(self.marked_lines)
+            else:
+                self.locked_markers.pop(key, None)
+            self._save_settings()
+
+    def _redraw_gutter(self):
+        s = self.skin
+        self.gutter.delete("all")
+        total_lines = int(self.text.index("end-1c").split(".")[0])
+        first_visible = int(self.text.index("@0,0").split(".")[0])
+        last_visible = int(self.text.index(f"@0,{self.text.winfo_height()}").split(".")[0])
+        saved_len = len(self.saved_lines)
+        for line_num in range(first_visible, min(last_visible + 1, total_lines + 1)):
+            dline = self.text.dlineinfo(f"{line_num}.0")
+            if dline is None:
+                continue
+            y, h = dline[1], dline[3]
+            idx = line_num - 1
+            if idx >= saved_len or self.text.get(f"{line_num}.0", f"{line_num}.end") != self.saved_lines[idx]:
+                self.gutter.create_rectangle(0, y + 1, 3, y + h - 1, fill=s["accent"], outline="")
+            is_marked = line_num in self.marked_lines
+            if is_marked:
+                self.gutter.create_rectangle(6, y + 2, 10, y + h - 2, fill=s["accent"], outline="")
+                self.gutter.create_oval(14, y + h // 2 - 3, 20, y + h // 2 + 3, fill=s["accent"], outline="")
+            self.gutter.create_text(58, y + h // 2, text=str(line_num), anchor="e", fill=s["accent"] if is_marked else s["muted_fg"], font=self.gutter_font)
+        self._refresh_marker_tags()
+        self._draw_bear_breadcrumb()
