@@ -11,10 +11,7 @@ Disclaimer: Not trying to be a bloated IDE
 
 > - Windows Setup step: Download any gif online and name it `Bear.gif or bear.gif`. Create an Exe file. Type `shell:startup` in Explorer and add a shortcut of the exe in there. Create your favorite I need to read this book and name it README.md and place it in the folder. You're done.
 ```autohotkey
-#Requires AutoHotkey v2.0
-#SingleInstance Force
-
-global AmelieExe := "C:\Users\e546tsaz\Desktop\!AmelieNotepad\!AmelieNotepad.exe"
+global AmelieExe := "C:\Users\YourUsername\Desktop\!AmelieNotepad\!AmelieNotepad.exe"
 
 $F9:: {
     ; Optional: minimize other windows to show the desktop first.
