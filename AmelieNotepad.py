@@ -631,42 +631,27 @@ class AmelieNotepad:
         self._cube_state = "dual_active"
 
         readme_c2 = self._find_asset(["READMECore2.txt", "ReadmeCore2.txt", "readmeCore2.txt"])
-        if readme_c2 and os.path.isfile(readme_c2):
-            abs_c2 = os.path.abspath(readme_c2)
-            norm_c2 = os.path.normcase(abs_c2)
-            self._cube_owners[norm_c2] = "cube2"
-            with open(abs_c2, "r", encoding="utf-8", errors="replace") as f:
-                c2_content = f.read()
-            c2_entry = {
-                "path": abs_c2,
-                "cube": "cube2",
-                "core": self._core_for_path(abs_c2, "cube2"),
-                "content": c2_content,
-                "opened_text": c2_content,
-                "saved_lines": c2_content.split("\n"),
-                "marked_lines": set(),
-                "protected_range": None,
-                "insert": "1.0",
-            }
-            self._cube_slots["cube2"].update({
-                "tabs": [abs_c2],
-                "tab_entries": [dict(c2_entry, marked_lines=set(), saved_lines=list(c2_entry["saved_lines"]))],
-                "active": abs_c2,
-                "protected": None,
-                "yview": 0.0,
-                "insert": "1.0",
-                "spawned": True,
-            })
-            self._all_doc_tabs[norm_c2] = dict(c2_entry, marked_lines=set(), saved_lines=list(c2_entry["saved_lines"]))
-            if not any(
-                t.get("path") and os.path.normcase(os.path.abspath(t["path"])) == norm_c2
-                for t in self.doc_tabs
-            ):
-                self.doc_tabs.append(c2_entry)
-            if self.current_file:
-                norm_c1 = os.path.normcase(os.path.abspath(self.current_file))
-                self._cube_slots["cube1"]["tabs"] = [self.current_file]
-                self._cube_slots["cube1"]["active"] = self.current_file
+        self._cube2_spec_path = os.path.abspath(readme_c2) if readme_c2 and os.path.isfile(readme_c2) else None
+        self._cube3d_win = None
+        self._cube_face_files = {
+            "FRONT": os.path.abspath(self.current_file) if self.current_file else self._find_asset(["README.md", "readme.md"]),
+            "RIGHT": None,
+            "BACK": None,
+            "LEFT": None,
+            "TOP": None,
+            "BOTTOM": None,
+        }
+        saved_faces = self.settings.get("cube_face_files")
+        if isinstance(saved_faces, dict):
+            for side in self.CUBE_FACE_ORDER:
+                p = saved_faces.get(side)
+                if isinstance(p, str) and p and os.path.exists(p):
+                    self._cube_face_files[side] = os.path.abspath(p)
+        if self.current_file:
+            self._cube_slots["cube1"]["tabs"] = [self.current_file]
+            self._cube_slots["cube1"]["active"] = self.current_file
+            if not self._cube_face_files["FRONT"]:
+                self._cube_face_files["FRONT"] = os.path.abspath(self.current_file)
 
         self._apply_core_theme_colors()
         self._sync_multifile_visibility()
@@ -778,6 +763,11 @@ class AmelieNotepad:
                 "locked_files": persisted_locks,
                 "locked_markers": persisted_markers,
                 "cube_owners": dict(getattr(self, "_cube_owners", {})),
+                "cube_face_files": {
+                    side: path
+                    for side, path in (getattr(self, "_cube_face_files", {}) or {}).items()
+                    if isinstance(path, str) and path
+                },
             }
             with open(self.settings_path, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)
@@ -1116,8 +1106,280 @@ class AmelieNotepad:
             if cur_key in all_tabs:
                 all_tabs[cur_key]["protected_range"] = cur_prot
 
-        owners = getattr(self, "_cube_owners", {})
+        self._finish_cube_switch(cube_name, cur_cube, cur_prot, prev_order, all_tabs, owners)
+        if cube_name == "cube2":
+            self.open_cube2_3d_window()
+        else:
+            self.refresh_cube2_3d_window()
 
+    CUBE_FACE_ORDER = ("FRONT", "RIGHT", "BACK", "LEFT", "TOP", "BOTTOM")
+    CUBE_FACE_COLORS = {
+        "FRONT": "#38e8ff",
+        "RIGHT": "#e879f9",
+        "BACK": "#2b1b4d",
+        "LEFT": "#c04dff",
+        "TOP": "#61ffca",
+        "BOTTOM": "#52586b",
+    }
+
+    def add_program_to_cube(self, target_path, side=None):
+        if not target_path:
+            return None
+        abs_path = os.path.abspath(target_path)
+        faces = getattr(self, "_cube_face_files", None)
+        if not isinstance(faces, dict):
+            faces = {k: None for k in self.CUBE_FACE_ORDER}
+            self._cube_face_files = faces
+        if side not in self.CUBE_FACE_ORDER:
+            side = next((k for k in ("RIGHT", "BACK", "LEFT", "TOP", "BOTTOM") if not faces.get(k)), "RIGHT")
+        faces[side] = abs_path
+        self._save_settings()
+        self.refresh_cube2_3d_window()
+        if hasattr(self, "_rebuild_tab_bar"):
+            self._rebuild_tab_bar()
+        return side
+
+    def prompt_add_cube_program(self, side=None):
+        path = filedialog.askopenfilename(
+            parent=self._cube3d_win if getattr(self, "_cube3d_win", None) and self._cube3d_win.winfo_exists() else self.root,
+            title="Add File or Program to Cube Side",
+            filetypes=[("All Files", "*.*"), ("Programs & Scripts", "*.exe *.py *.bat *.ps1 *.cmd")],
+        )
+        if path:
+            self.add_program_to_cube(path, side=side)
+
+    def put_file_in_cube_side(self, filepath, side=None):
+        return self.add_program_to_cube(filepath, side=side)
+
+    def clear_cube_side(self, side):
+        faces = getattr(self, "_cube_face_files", None)
+        if isinstance(faces, dict) and side in faces:
+            faces[side] = None
+            self._save_settings()
+            self.refresh_cube2_3d_window()
+
+    def _cube3d_face_items(self):
+        faces = getattr(self, "_cube_face_files", None)
+        if not isinstance(faces, dict):
+            faces = {k: None for k in self.CUBE_FACE_ORDER}
+            self._cube_face_files = faces
+        if self.current_file and not faces.get("FRONT"):
+            faces["FRONT"] = os.path.abspath(self.current_file)
+        side_by_verts = {
+            (0, 1, 2, 3): "BACK",
+            (4, 5, 6, 7): "FRONT",
+            (0, 4, 7, 3): "LEFT",
+            (1, 5, 6, 2): "RIGHT",
+            (3, 2, 6, 7): "TOP",
+            (0, 1, 5, 4): "BOTTOM",
+        }
+        items = []
+        for idxs, side in side_by_verts.items():
+            path = faces.get(side)
+            label = f"{side}: {os.path.basename(path)}" if path else f"{side} (+ Add)"
+            items.append((idxs, side, path, label, self.CUBE_FACE_COLORS[side]))
+        return items
+
+    def refresh_cube2_3d_window(self):
+        win = getattr(self, "_cube3d_win", None)
+        if win is not None and win.winfo_exists() and hasattr(win, "_reload_faces"):
+            win._reload_faces()
+
+    def open_cube2_3d_window(self):
+        import math
+
+        if self._cube3d_win is not None and self._cube3d_win.winfo_exists():
+            self._cube3d_win.lift()
+            self._cube3d_win.focus_force()
+            self.refresh_cube2_3d_window()
+            return
+
+        win = tk.Toplevel(self.root)
+        self._cube3d_win = win
+        win.title("Cube Core 2 - 6-Sided File Cube")
+        win.geometry("480x520")
+        win.configure(bg=self.skin["bg_main"])
+        if self.always_on_top:
+            win.attributes("-topmost", True)
+        win.deiconify()
+        win.lift()
+        win.focus_force()
+
+        bar = tk.Frame(win, bg=self.skin["bg_panel"], padx=8, pady=6)
+        bar.pack(side=tk.TOP, fill=tk.X)
+        tk.Button(
+            bar,
+            text="+ Add File / Program",
+            command=self.prompt_add_cube_program,
+            bg=self.skin["bg_input"],
+            fg=self.skin["accent"],
+            relief=tk.FLAT,
+            padx=10,
+            pady=3,
+            font=self.ui_font_bold,
+            cursor="hand2",
+        ).pack(side=tk.LEFT)
+
+        status_var = tk.StringVar(value="Drag to rotate · Click to open/launch · Right-click face")
+        tk.Label(
+            bar,
+            textvariable=status_var,
+            bg=self.skin["bg_panel"],
+            fg=self.skin["muted_fg"],
+            font=self.ui_font,
+            anchor="e",
+        ).pack(side=tk.RIGHT, padx=(8, 0))
+
+        canvas = tk.Canvas(win, bg=self.skin["bg_main"], highlightthickness=0)
+        canvas.pack(fill=tk.BOTH, expand=True)
+
+        verts = [
+            (-1, -1, -1), (1, -1, -1), (1, 1, -1), (-1, 1, -1),
+            (-1, -1,  1), (1, -1,  1), (1, 1,  1), (-1, 1,  1),
+        ]
+        faces = self._cube3d_face_items()
+        drawn_polys = []
+        state = {"ax": 0.55, "ay": 0.75, "drag": None, "moved": False, "hover": False, "job": None}
+
+        def _reload_faces():
+            faces[:] = self._cube3d_face_items()
+
+        win._reload_faces = _reload_faces
+
+        def hit_face(x, y):
+            for poly_id, side, path in reversed(drawn_polys):
+                coords = canvas.coords(poly_id)
+                if len(coords) >= 8:
+                    xs, ys = coords[0::2], coords[1::2]
+                    if min(xs) <= x <= max(xs) and min(ys) <= y <= max(ys):
+                        return side, path
+            return None, None
+
+        def on_motion(e):
+            state["hover"] = True
+            side, path = hit_face(e.x, e.y)
+            if not side:
+                status_var.set("Drag to rotate · Click to open/launch · Right-click face")
+            elif path and os.path.exists(path):
+                kind = "launch" if path.lower().endswith((".exe", ".bat", ".cmd", ".com", ".ps1")) else "doc"
+                status_var.set(f"{side} ({kind}): {path}")
+            else:
+                status_var.set(f"{side}: empty (click + Add or right-click)")
+
+        def on_leave(_e):
+            state["hover"] = False
+            if not state["drag"]:
+                status_var.set("Drag to rotate · Click to open/launch · Right-click face")
+
+        def on_press(e):
+            state["drag"] = (e.x, e.y)
+            state["moved"] = False
+
+        def on_drag(e):
+            if not state["drag"]:
+                return
+            dx, dy = e.x - state["drag"][0], e.y - state["drag"][1]
+            if abs(dx) + abs(dy) > 3:
+                state["moved"] = True
+            state["ay"] += dx * 0.012
+            state["ax"] += dy * 0.012
+            state["drag"] = (e.x, e.y)
+
+        def on_release(e):
+            was_click = state["drag"] is not None and not state["moved"]
+            state["drag"] = None
+            if not was_click:
+                return
+            _side, path = hit_face(e.x, e.y)
+            if path and os.path.isfile(path):
+                if path.lower().endswith((".exe", ".bat", ".cmd", ".com")):
+                    os.startfile(path)
+                else:
+                    self._active_cube = "cube2" if os.path.basename(path).lower() != "readme.md" else "cube1"
+                    self.load_file(path)
+
+        def on_right_click(e):
+            side, path = hit_face(e.x, e.y)
+            if not side:
+                return "break"
+            menu = tk.Menu(win, tearoff=0)
+            menu.add_command(label=f"Assign to {side}...", command=lambda s=side: self.prompt_add_cube_program(side=s))
+            if path and os.path.exists(path):
+                menu.add_command(
+                    label="Open Folder",
+                    command=lambda p=path: os.startfile(os.path.dirname(os.path.abspath(p))),
+                )
+                menu.add_command(label=f"Clear {side}", command=lambda s=side: self.clear_cube_side(s))
+            try:
+                menu.tk_popup(e.x_root, e.y_root)
+            finally:
+                menu.grab_release()
+            return "break"
+
+        canvas.bind("<Motion>", on_motion)
+        canvas.bind("<Leave>", on_leave)
+        canvas.bind("<ButtonPress-1>", on_press)
+        canvas.bind("<B1-Motion>", on_drag)
+        canvas.bind("<ButtonRelease-1>", on_release)
+        canvas.bind("<Button-3>", on_right_click)
+
+        def render():
+            if not win.winfo_exists():
+                return
+            canvas.delete("all")
+            drawn_polys.clear()
+            w = max(1, canvas.winfo_width())
+            h = max(1, canvas.winfo_height())
+            cx, cy = w / 2, h / 2
+            scale = min(w, h) * 0.24
+
+            ca, sa = math.cos(state["ax"]), math.sin(state["ax"])
+            cb, sb = math.cos(state["ay"]), math.sin(state["ay"])
+
+            rot = []
+            for x, y, z in verts:
+                x1 = x * cb + z * sb
+                z1 = -x * sb + z * cb
+                y2 = y * ca - z1 * sa
+                z2 = y * sa + z1 * ca
+                rot.append((x1, y2, z2))
+
+            projected = []
+            for idxs, side, path, label, color in faces:
+                pts3 = [rot[i] for i in idxs]
+                avg_z = sum(p[2] for p in pts3) / 4.0
+                pts2 = []
+                for x, y, z in pts3:
+                    fov = 4.2 / (4.2 - z)
+                    pts2.append((cx + x * scale * fov, cy - y * scale * fov))
+                projected.append((avg_z, pts2, side, path, label, color))
+
+            projected.sort(key=lambda item: item[0])
+            for _z, pts2, _side, path, label, color in projected:
+                flat = [coord for pt in pts2 for coord in pt]
+                poly_id = canvas.create_polygon(flat, fill=color, outline=self.skin["border"], width=2)
+                drawn_polys.append((poly_id, _side, path))
+                mx = sum(p[0] for p in pts2) / 4.0
+                my = sum(p[1] for p in pts2) / 4.0
+                canvas.create_text(mx, my, text=label, fill="#090b0f", font=self.ui_font_bold)
+
+            if not state["drag"] and not state["hover"]:
+                state["ay"] += 0.015
+            state["job"] = win.after(24, render)
+
+        def on_close():
+            if state["job"]:
+                try:
+                    win.after_cancel(state["job"])
+                except Exception:
+                    pass
+            self._cube3d_win = None
+            win.destroy()
+
+        win.protocol("WM_DELETE_WINDOW", on_close)
+        render()
+
+    def _finish_cube_switch(self, cube_name, cur_cube, cur_prot, prev_order, all_tabs, owners):
         def _dedupe_entries(entries, target_cube):
             seen = {}
             ordered = []
@@ -1236,16 +1498,18 @@ class AmelieNotepad:
         else:
             if cube_name == "cube2" and not slot.get("readme_loaded") and not slot.get("tabs"):
                 slot["readme_loaded"] = True
-                readme_c2 = self._find_asset(["READMECore2.txt", "ReadmeCore2.txt", "readmeCore2.txt"])
+                readme_c2 = getattr(self, "_cube2_spec_path", None) or self._find_asset(
+                    ["READMECore2.txt", "ReadmeCore2.txt", "readmeCore2.txt"]
+                )
                 if readme_c2 and os.path.isfile(readme_c2):
                     self.load_file(readme_c2)
-                    self._sync_multifile_visibility()
-                    self._tab_highlight_on = True
-                    if hasattr(self, "_apply_core_theme_colors"):
-                        self._apply_core_theme_colors()
-                    self._cube_debug_log("EXIT_C2_FALLBACK", f"target={cube_name}")
-                    self._rebuild_tab_bar()
-                    return
+                self._tab_highlight_on = True
+                if hasattr(self, "_apply_core_theme_colors"):
+                    self._apply_core_theme_colors()
+                self._cube_debug_log("EXIT_C2_FALLBACK", f"target={cube_name}")
+                self._rebuild_tab_bar()
+                self.open_cube2_3d_window()
+                return
             self.doc_tabs = []
             self.active_tab_idx = -1
 
@@ -1322,6 +1586,10 @@ class AmelieNotepad:
             self._apply_core_theme_colors()
         self._cube_debug_log("EXIT", f"target={cube_name}")
         self._rebuild_tab_bar()
+        if cube_name == "cube2":
+            self.open_cube2_3d_window()
+        else:
+            self.refresh_cube2_3d_window()
 
     def _snapshot_current_tab(self):
         self._init_multifile_state()
@@ -1623,6 +1891,8 @@ class AmelieNotepad:
             slot["spawned"] = True
             if self.current_file:
                 slot["active"] = self.current_file
+                if tab_cube == "cube2" or os.path.basename(self.current_file).lower() == "readme.md":
+                    self.put_file_in_cube_side(self.current_file, side="FRONT" if os.path.basename(self.current_file).lower() == "readme.md" else None)
         if hasattr(self, "_apply_core_theme_colors"):
             self._apply_core_theme_colors()
         self._update_title()
@@ -1687,7 +1957,7 @@ class AmelieNotepad:
         self._active_cube = "cube1"
         if getattr(self, "_cube_state", "idle") == "cube2_active":
             self._cube_state = "idle"
-        self._ensure_cube2_row()
+        self._sync_cube2_row()
         self._refresh_cube_indicator_styles()
 
     def _close_tab_at(self, idx):
@@ -2867,6 +3137,9 @@ class AmelieNotepad:
         self.root.bind("<Control-a>", self._select_all_protected)
         self.root.bind("<Alt-a>", self._select_all_protected)
         self.root.bind("<Control-c>", self._copy_protected_or_sel)
+        self.root.bind("<Control-x>", self._cut_protected_or_sel)
+        self.root.bind("<Control-X>", self._cut_protected_or_sel)
+        self.text.bind("<<Cut>>", self._cut_protected_or_sel)
         self.root.bind("<Escape>", self._on_escape)
         self.root.bind("<Configure>", self._schedule_geometry_save)
         self.root.bind("<Configure>", self._on_root_configure_reflow, add="+")
@@ -3390,6 +3663,104 @@ class AmelieNotepad:
                 self.root.clipboard_clear()
                 self.root.clipboard_append(txt)
                 self.root.update()
+        return "break"
+
+    def _cut_protected_or_sel(self, event=None):
+        if event and event.widget in (self.search_entry, self.goto_entry):
+            return
+        if self.file_locked:
+            return "break"
+        active_range = self._get_active_protected_range()
+        if active_range:
+            start, end = active_range
+        elif self.text.tag_ranges("sel"):
+            start, end = self.text.index(tk.SEL_FIRST), self.text.index(tk.SEL_LAST)
+        else:
+            return "break"
+        if self.text.compare(start, "==", end):
+            return "break"
+        if self.text.compare(start, ">", end):
+            start, end = end, start
+
+        txt = self.text.get(start, end)
+        if txt:
+            self._last_clipboard = txt
+            self._push_undo_checkpoint("cut")
+            if not self._set_win32_clipboard(txt):
+                self.root.clipboard_clear()
+                self.root.clipboard_append(txt)
+                self.root.update()
+
+        if self._should_preserve_paste_indent():
+            self._delete_range_trim_blank_indent(start, end, keep_single_newline=False)
+        else:
+            self.text.edit_separator()
+            self.text.delete(start, end)
+            self.text.edit_separator()
+
+        self.text.mark_set("insert", start)
+        self.text.mark_set("_undo_start", start)
+        self.text.mark_gravity("_undo_start", tk.LEFT)
+        self.text.mark_set("_undo_end", start)
+        self.text.mark_gravity("_undo_end", tk.RIGHT)
+        self._last_output_undo = {
+            "start": start,
+            "end": start,
+            "replaced_text": txt,
+            "inserted_text": "",
+        }
+        self._clear_protected_highlight()
+        self._on_content_changed()
+        self._update_cursor_status()
+        return "break"
+
+    def _cut_protected_or_sel(self, event=None):
+        if event and event.widget in (self.search_entry, self.goto_entry):
+            return
+        if self.file_locked:
+            return "break"
+        active_range = self._get_active_protected_range()
+        if active_range:
+            start, end = active_range
+        elif self.text.tag_ranges("sel"):
+            start, end = self.text.index(tk.SEL_FIRST), self.text.index(tk.SEL_LAST)
+        else:
+            return "break"
+        if self.text.compare(start, "==", end):
+            return "break"
+        if self.text.compare(start, ">", end):
+            start, end = end, start
+
+        txt = self.text.get(start, end)
+        if txt:
+            self._last_clipboard = txt
+            self._push_undo_checkpoint("cut")
+            if not self._set_win32_clipboard(txt):
+                self.root.clipboard_clear()
+                self.root.clipboard_append(txt)
+                self.root.update()
+
+        if self._should_preserve_paste_indent():
+            self._delete_range_trim_blank_indent(start, end, keep_single_newline=False)
+        else:
+            self.text.edit_separator()
+            self.text.delete(start, end)
+            self.text.edit_separator()
+
+        self.text.mark_set("insert", start)
+        self.text.mark_set("_undo_start", start)
+        self.text.mark_gravity("_undo_start", tk.LEFT)
+        self.text.mark_set("_undo_end", start)
+        self.text.mark_gravity("_undo_end", tk.RIGHT)
+        self._last_output_undo = {
+            "start": start,
+            "end": start,
+            "replaced_text": txt,
+            "inserted_text": "",
+        }
+        self._clear_protected_highlight()
+        self._on_content_changed()
+        self._update_cursor_status()
         return "break"
 
     EXACT_PASTE_EXTENSIONS = {
@@ -4389,6 +4760,14 @@ class AmelieNotepad:
         self._redraw_gutter()
         return "break"
 
+    def _markers_locked(self):
+        if not self.file_locked or not self.current_file:
+            return False
+        return self._lock_key(self.current_file) in self.locked_markers
+
+    def _can_remove_markers(self):
+        return not self._markers_locked()
+
     def _toggle_marker_at_cursor(self):
         line_num = int(self.text.index("insert").split(".")[0])
         if line_num in self.marked_lines:
@@ -4927,6 +5306,7 @@ class AmelieNotepad:
             ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".csv",
             ".html", ".css", ".c", ".cpp", ".h", ".hpp", ".cs", ".java",
             ".go", ".rs", ".sh", ".bat", ".ps1", ".sql", ".xml", ".log",
+            ".lua", ".toc",
         }
         ext = os.path.splitext(norm_path)[1].lower()
 
@@ -5046,6 +5426,8 @@ class AmelieNotepad:
             if self.multi_file_mode:
                 self._multifile_armed = False
             self._rebuild_tab_bar()
+            self._sync_multifile_visibility()
+            self.refresh_cube2_3d_window()
         s = self.skin
         if hasattr(self, "_apply_core_theme_colors"):
             self._apply_core_theme_colors()
