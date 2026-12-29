@@ -393,11 +393,11 @@ class SkinScrollbar(tk.Canvas):
 
 class AmelieNotepad:
     CORE_COLORS = {
-        "cube1": ("#c04dff", "#12061c"),
-        "cube2": ("#38e8ff", "#07131c"),
+        "cube1": ("#61ffca", "#15141b"),
+        "cube2": ("#38bdf8", "#0b192c"),
         "ahk":   ("#61ffca", "#15141b"),
-        "py":    ("#facc15", "#090b0f"),
-        "md":    ("#ff3b8d", "#fff5fa"),
+        "py":    ("#38bdf8", "#0b192c"),
+        "md":    ("#61ffca", "#15141b"),
     }
 
     @classmethod
@@ -408,6 +408,23 @@ class AmelieNotepad:
         if ext in cls.CORE_COLORS:
             return ext
         return fallback_cube
+
+    def _active_core_key(self):
+        fallback = getattr(self, "_active_cube", "cube1")
+        if 0 <= getattr(self, "active_tab_idx", -1) < len(getattr(self, "doc_tabs", [])):
+            tab = self.doc_tabs[self.active_tab_idx]
+            return tab.get("core") or self._core_for_path(tab.get("path"), tab.get("cube") or fallback)
+        return self._core_for_path(getattr(self, "current_file", None), fallback)
+
+    def _apply_core_theme_colors(self):
+        core_key = self._active_core_key()
+        lit_hex, dim_hex = self.CORE_COLORS.get(core_key, ("#a78bfa", "#181028"))
+
+        self.text.tag_configure("protected_hl", background=lit_hex, foreground=dim_hex)
+        self.text.tag_configure("protected_hl_blur", background=dim_hex, foreground="#cbd5e1")
+        self.text.tag_configure("search_active", background=lit_hex, foreground=dim_hex)
+        self.text.tag_configure("search_hit", background=dim_hex, foreground="#cbd5e1")
+        self._refresh_cube_indicator_styles()
 
     def __init__(self, root, initial_file=None):
         self.root = root
@@ -813,17 +830,6 @@ class AmelieNotepad:
             return
         self.tab_bar = tk.Frame(self.outer_frame, bg=s["bg_panel"], height=28)
         self.tab_bar.pack_propagate(False)
-        self.multifile_box = tk.Label(
-            self.tab_bar,
-            text="",
-            width=18,
-            anchor="center",
-            bg=s["bg_input"],
-            fg=s["accent"],
-            padx=8,
-            pady=2,
-            font=self.ui_font_bold,
-        )
 
     def _cube_tab_paths(self, cube_name):
         owners = getattr(self, "_cube_owners", {})
@@ -844,25 +850,41 @@ class AmelieNotepad:
     def _refresh_cube_indicator_styles(self):
         s = self.skin
         active_cube = getattr(self, "_active_cube", "cube1")
+        core_key = self._active_core_key() if hasattr(self, "_active_core_key") else active_cube
+        lit_hex, dim_hex = self.CORE_COLORS.get(core_key, (s["highlight_bg"], s["highlight_fg"]))
         for cube_name, btn in (("cube1", getattr(self, "cube1_btn", None)), ("cube2", getattr(self, "cube2_btn", None))):
             if btn is None or not btn.winfo_exists():
                 continue
             is_active = active_cube == cube_name
+            c_lit, c_dim = self.CORE_COLORS.get(cube_name, ("#c084fc", "#181028"))
             btn.configure(
-                bg=s["highlight_bg"] if is_active else s["bg_panel"],
-                fg=s["highlight_fg"] if is_active else s["muted_fg"],
+                bg=c_lit if is_active else c_dim,
+                fg=c_dim if is_active else "#cbd5e1",
                 font=self.ui_font_bold,
             )
 
     def _switch_cube_indicator(self, cube_name):
-        if cube_name not in ("cube1", "cube2"):
-            return
-        self._active_cube = cube_name
-        slot = self._cube_slots.setdefault(cube_name, {})
-        slot["spawned"] = True
-        self._cube_state = "cube2_active" if cube_name == "cube2" else "cube1_multi"
-        self._refresh_cube_indicator_styles()
-        self._rebuild_tab_bar()
+      if cube_name not in ("cube1", "cube2"):
+          return
+      self._snapshot_current_tab()
+      active_slot = self._cube_slots.setdefault(getattr(self, "_active_cube", "cube1"), {})
+      active_slot.update({
+          "tabs": [t.get("path") for t in self.doc_tabs if t.get("path")],
+          "active": self.current_file,
+          "protected": self.protected_range,
+          "yview": self.text.yview()[0],
+          "insert": self.text.index("insert"),
+          "spawned": True,
+      })
+      self._sync_multifile_visibility()
+      slot = self._cube_slots.setdefault(cube_name, {})
+      slot["spawned"] = True
+      self._cube_state = "cube2_active" if cube_name == "cube2" else "cube1_multi"
+      self._restore_cube_slot(cube_name)
+      self._tab_highlight_on = True
+      if hasattr(self, "_apply_core_theme_colors"):
+          self._apply_core_theme_colors()
+      self._rebuild_tab_bar()
 
     def _snapshot_current_tab(self):
         self._init_multifile_state()
@@ -921,14 +943,11 @@ class AmelieNotepad:
         has_primary = primary_bar is not None and primary_bar.winfo_exists()
 
         for w in list(self.tab_bar.winfo_children()):
-            if w is getattr(self, "multifile_box", None):
-                continue
             w.destroy()
         if has_primary:
             for w in list(primary_bar.winfo_children()):
                 w.destroy()
 
-        self._sync_multifile_box()
         self.tab_bar.update_idletasks()
         if has_primary:
             primary_bar.update_idletasks()
@@ -936,10 +955,7 @@ class AmelieNotepad:
         bar_w = self.tab_bar.winfo_width()
         if bar_w <= 1:
             bar_w = max(370, self.root.winfo_width() - 8)
-        pill_w = 0
-        if getattr(self, "multifile_box", None) and self.multifile_box.winfo_ismapped():
-            pill_w = self.multifile_box.winfo_reqwidth() + 16
-        avail_w = max(80, bar_w - pill_w - 12)
+        avail_w = max(80, bar_w - 12)
 
         def _make_tab_btn(parent, i, tab):
             tab_path = tab.get("path")
@@ -947,14 +963,12 @@ class AmelieNotepad:
             raw_label = os.path.basename(tab_path) if tab_path else "Untitled"
             label = self._shorten_filename(raw_label, max_len=10)
             tab_cube = tab.get("cube") or owners.get(tab_norm, "cube1")
-            core_key = tab.get("core") or self._core_for_path(tab_path, tab_cube)
             is_current = (i == self.active_tab_idx)
-            core_bg, core_fg = self.CORE_COLORS.get(core_key, (s["highlight_bg"], s["highlight_fg"]))
+            core_bg, core_fg = self.CORE_COLORS.get(tab_cube, ("#61ffca", "#15141b"))
             if is_current:
                 btn_bg, btn_fg = core_bg, core_fg
             else:
-                btn_bg = self._blend_hex(core_bg, s["bg_panel"], 0.35)
-                btn_fg = s["text_fg"]
+                btn_bg, btn_fg = core_fg, "#cbd5e1"
             btn = tk.Button(
                 parent,
                 text=label,
@@ -1001,7 +1015,7 @@ class AmelieNotepad:
                 else:
                     btn.destroy()
 
-        self._sync_multifile_box()
+        pass
 
     def _sync_multifile_visibility(self):
         self._init_multifile_state()
@@ -1013,17 +1027,7 @@ class AmelieNotepad:
         self._rebuild_tab_bar()
 
     def _sync_multifile_box(self):
-        self._ensure_tab_bar()
-        s = self.skin
-        box = self.multifile_box
         self.multi_file_mode = True
-        if self.current_skin_key in ("neon_violet_grid", "neon_violet_beacon", "prism_grid", "windows_cmd"):
-            pill_bg, pill_fg = s["highlight_bg"], s["highlight_fg"]
-        else:
-            pill_bg, pill_fg = s["bg_input"], s["status_ok_fg"]
-        box.configure(text="Multi-filing on", width=18, bg=pill_bg, fg=pill_fg, font=self.ui_font_bold)
-        if not box.winfo_ismapped():
-            box.pack(side=tk.RIGHT, padx=(4, 8), pady=3)
     def _switch_to_tab(self, idx):
         if not (0 <= idx < len(self.doc_tabs)):
             return
@@ -1050,6 +1054,7 @@ class AmelieNotepad:
         self._update_title()
         self._redraw_gutter()
         self._update_cursor_status()
+        self._refresh_cube_indicator_styles()
         self._rebuild_tab_bar()
 
     def _show_tab_context_menu(self, event, idx):
@@ -1282,17 +1287,18 @@ class AmelieNotepad:
         self.close_win_btn.pack(side=tk.RIGHT)
         self.min_win_btn = tk.Button(self.title_bar, text="\u2014", command=self._minimize_window, **win_btn_style)
         self.min_win_btn.pack(side=tk.RIGHT)
-        lamp_style = {k: v for k, v in win_btn_style.items() if k not in ("activebackground", "activeforeground", "cursor")}
-        self.cube2_btn = tk.Label(
+        self.cube2_btn = tk.Button(
             self.title_bar,
             text="C2",
-            **lamp_style,
+            command=lambda: self._switch_cube_indicator("cube2"),
+            **win_btn_style,
         )
         self.cube2_btn.pack(side=tk.RIGHT, padx=(1, 6))
-        self.cube1_btn = tk.Label(
+        self.cube1_btn = tk.Button(
             self.title_bar,
             text="C1",
-            **lamp_style,
+            command=lambda: self._switch_cube_indicator("cube1"),
+            **win_btn_style,
         )
         self.cube1_btn.pack(side=tk.RIGHT, padx=(0, 1))
 
@@ -1441,7 +1447,6 @@ class AmelieNotepad:
         self.floating_bear.bind("<Enter>", self._show_bear_card, add="+")
         self.floating_bear.bind("<Leave>", self._hide_bear_card, add="+")
         self._md_viewer_win = None
-        self.floating_bear.bind("<Button-3>", lambda e: (self.return_to_last_click(), "break")[1])
 
 
         if self.bear_toggle_on:
@@ -2009,6 +2014,7 @@ class AmelieNotepad:
             b.configure(**btn_cfg)
 
         self.skin_btn.configure(text=f"Skin: {s['label']}")
+        self.bear_toggle_btn.configure(text="Bear: ON" if self.bear_toggle_on else "Bear: OFF")
         self._refresh_pin_button_style()
         self._refresh_lock_button_style()
         self._refresh_cube_indicator_styles()
@@ -2070,6 +2076,7 @@ class AmelieNotepad:
 
         if self.search_bar.winfo_ismapped():
             self.update_search_matches()
+        self._refresh_cube_indicator_styles()
         self.root.after_idle(self._redraw_gutter)
         if save:
             self._save_settings()
@@ -2092,10 +2099,19 @@ class AmelieNotepad:
 
     def _refresh_pin_button_style(self):
         s = self.skin
-        if self.always_on_top:
-            self.pin_btn.configure(text="Pin: ON", bg=s["bg_input"], fg=s["accent"], activebackground=s["bg_input"], activeforeground=s["accent"])
-        else:
-            self.pin_btn.configure(text="Pin: OFF", bg=s["bg_panel"], fg=s["text_fg"], activebackground=s["bg_input"], activeforeground=s["accent"])
+        bear_bg = self.bear_toggle_btn.cget("bg")
+        bear_fg = self.bear_toggle_btn.cget("fg")
+        bear_abg = self.bear_toggle_btn.cget("activebackground")
+        bear_afg = self.bear_toggle_btn.cget("activeforeground")
+        bear_font = self.bear_toggle_btn.cget("font")
+        self.pin_btn.configure(
+            text="Pin: ON" if self.always_on_top else "Pin: OFF",
+            bg=bear_bg,
+            fg=bear_fg if self.always_on_top else s["muted_fg"],
+            activebackground=bear_abg,
+            activeforeground=bear_afg,
+            font=bear_font,
+        )
 
     def _set_win32_topmost(self, state):
         try:
@@ -2253,9 +2269,9 @@ class AmelieNotepad:
         self.text.bind("<Triple-Button-1>", lambda e: "break")
         self.text.bind("<B1-Motion>", self._on_text_mouse_drag)
         self.text.bind("<ButtonRelease-1>", self._on_text_mouse_up)
-        self.text.bind("<Button-3>", self._on_workspace_right_click)
-        self.bg_canvas.bind("<Button-3>", lambda e: (self._on_bear_right_click(e), "break")[1])
-        self.gutter.bind("<Button-3>", lambda e: (self._on_bear_right_click(e), "break")[1])
+        self.text.bind("<Button-3>", lambda e: "break")
+        self.bg_canvas.bind("<Button-3>", lambda e: "break")
+        self.gutter.bind("<Button-3>", lambda e: "break")
         self.text.bind("<KeyPress>", self._on_text_key_press)
         self.text.bind("<KeyRelease>", self._on_text_key_release)
         self.text.bind("<Configure>", lambda e: self._redraw_gutter())
@@ -3710,13 +3726,16 @@ class AmelieNotepad:
         self.text.yview_moveto(slot.get("yview", 0.0))
         self._sync_cube2_row()
         self._refresh_cube_indicator_styles()
+        if hasattr(self, "_apply_core_theme_colors"):
+            self._apply_core_theme_colors()
+        self._sync_bg_canvas()
         self._redraw_gutter()
         self._update_cursor_status()
 
     def _on_workspace_right_click(self, event):
         if event.widget is getattr(self, "floating_bear", None):
             return self.return_to_last_click()
-        return self._on_bear_right_click(event)
+        return "break"
 
     def _line_from_gutter_y(self, y):
         idx = self.text.index(f"@5,{max(0, y)}")
@@ -4081,12 +4100,16 @@ class AmelieNotepad:
         else:
             cur = max(1, self.current_match_idx + 1)
             self.search_count_lbl.config(text=f"{cur} / {count}{suffix} matches")
+        core_key = self._active_core_key() if hasattr(self, "_active_core_key") else getattr(self, "_active_cube", "cube1")
+        lit_hex, dim_hex = self.CORE_COLORS.get(core_key, (s["highlight_bg"], s["highlight_fg"]))
+        dim_surface = self._blend_hex(dim_hex, s["bg_panel"], 0.45)
+        lit_muted = self._blend_hex(lit_hex, s["text_fg"], 0.35)
         if is_multi:
-            self.text.tag_configure("search_hit", background="#ff2a85", foreground="#ffffff")
-            self.text.tag_configure("search_active", background="#00f5d4", foreground="#050811")
+            self.text.tag_configure("search_hit", background=dim_surface, foreground=lit_muted)
+            self.text.tag_configure("search_active", background=lit_hex, foreground=dim_hex)
         else:
-            self.text.tag_configure("search_hit", background=s["highlight_bg"], foreground=s["highlight_fg"])
-            self.text.tag_configure("search_active", background=s["highlight_bg"], foreground=s["highlight_fg"])
+            self.text.tag_configure("search_hit", background=lit_hex, foreground=dim_hex)
+            self.text.tag_configure("search_active", background=lit_hex, foreground=dim_hex)
         self.text.tag_lower("search_hit")
         self.text.tag_lower("search_active")
         self.text.tag_lower("marked_line")
@@ -4375,23 +4398,26 @@ class AmelieNotepad:
                 self._multifile_armed = False
             self._rebuild_tab_bar()
         s = self.skin
-        self.text.tag_configure(
-            "protected_hl",
-            background=s["highlight_bg"],
-            foreground=s["highlight_fg"],
-            relief=tk.FLAT,
-            borderwidth=0,
-        )
-        self.text.tag_configure(
-            "protected_hl_blur",
-            background=s["highlight_bg"],
-            foreground=s["highlight_fg"],
-            relief=tk.FLAT,
-            borderwidth=0,
-        )
+        if hasattr(self, "_apply_core_theme_colors"):
+            self._apply_core_theme_colors()
+        else:
+            self.text.tag_configure(
+                "protected_hl",
+                background=s["highlight_bg"],
+                foreground=s["highlight_fg"],
+                relief=tk.FLAT,
+                borderwidth=0,
+            )
+            self.text.tag_configure(
+                "protected_hl_blur",
+                background=s["highlight_bg"],
+                foreground=s["highlight_fg"],
+                relief=tk.FLAT,
+                borderwidth=0,
+            )
+            self.text.tag_configure("search_hit", background=s["search_hit_bg"], foreground=s["search_hit_fg"])
+            self.text.tag_configure("search_active", background=s["search_active_bg"], foreground=s["search_active_fg"])
         self.text.tag_configure("marked_line", background=s["marker_row_bg"])
-        self.text.tag_configure("search_hit", background=s["search_hit_bg"], foreground=s["search_hit_fg"])
-        self.text.tag_configure("search_active", background=s["search_active_bg"], foreground=s["search_active_fg"])
         if (
             not getattr(self, "multi_file_mode", False)
             and self.bear_toggle_on
