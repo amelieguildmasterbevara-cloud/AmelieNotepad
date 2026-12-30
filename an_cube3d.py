@@ -84,7 +84,42 @@ class Cube3DMixin:
         ]
         faces = self._cube3d_face_items()
         drawn_polys = []
-        state = {"ax": 0.55, "ay": 0.75, "drag": None, "moved": False, "hover": False, "job": None}
+
+        def _rot_x(theta):
+            c, s = math.cos(theta), math.sin(theta)
+            return [
+                [1.0, 0.0, 0.0],
+                [0.0, c, -s],
+                [0.0, s, c],
+            ]
+
+        def _rot_y(theta):
+            c, s = math.cos(theta), math.sin(theta)
+            return [
+                [c, 0.0, s],
+                [0.0, 1.0, 0.0],
+                [-s, 0.0, c],
+            ]
+
+        def _mat_mul(a, b):
+            return [
+                [
+                    a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j]
+                    for j in range(3)
+                ]
+                for i in range(3)
+            ]
+
+        def _apply_rot(m, pt):
+            x, y, z = pt
+            return (
+                m[0][0] * x + m[0][1] * y + m[0][2] * z,
+                m[1][0] * x + m[1][1] * y + m[1][2] * z,
+                m[2][0] * x + m[2][1] * y + m[2][2] * z,
+            )
+
+        init_rot = _mat_mul(_rot_x(0.55), _rot_y(0.75))
+        state = {"rot": init_rot, "drag": None, "moved": False, "hover": False, "job": None}
 
         def _reload_faces():
             faces[:] = self._cube3d_face_items()
@@ -126,8 +161,8 @@ class Cube3DMixin:
             dx, dy = e.x - state["drag"][0], e.y - state["drag"][1]
             if abs(dx) + abs(dy) > 3:
                 state["moved"] = True
-            state["ay"] += dx * 0.012
-            state["ax"] += dy * 0.012
+            delta = _mat_mul(_rot_x(dy * 0.012), _rot_y(dx * 0.012))
+            state["rot"] = _mat_mul(delta, state["rot"])
             state["drag"] = (e.x, e.y)
 
         def on_release(e):
@@ -180,16 +215,7 @@ class Cube3DMixin:
             cx, cy = w / 2, h / 2
             scale = min(w, h) * 0.24
 
-            ca, sa = math.cos(state["ax"]), math.sin(state["ax"])
-            cb, sb = math.cos(state["ay"]), math.sin(state["ay"])
-
-            rot = []
-            for x, y, z in verts:
-                x1 = x * cb + z * sb
-                z1 = -x * sb + z * cb
-                y2 = y * ca - z1 * sa
-                z2 = y * sa + z1 * ca
-                rot.append((x1, y2, z2))
+            rot = [_apply_rot(state["rot"], v) for v in verts]
 
             projected = []
             for idxs, side, path, label, color in faces:
@@ -211,7 +237,7 @@ class Cube3DMixin:
                 canvas.create_text(mx, my, text=label, fill="#090b0f", font=self.ui_font_bold)
 
             if not state["drag"] and not state["hover"]:
-                state["ay"] += 0.015
+                state["rot"] = _mat_mul(_rot_y(0.015), state["rot"])
             state["job"] = win.after(24, render)
 
         def on_close():
