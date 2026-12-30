@@ -136,6 +136,54 @@ class MarkersMixin:
                 self.locked_markers.pop(key, None)
             self._save_settings()
 
+    def _mark_end_from_protected_or_line(self):
+        if self._markers_locked():
+            return
+        rng = self._get_active_protected_range() if hasattr(self, "_get_active_protected_range") else None
+        if rng:
+            start_idx, end_idx = rng
+        else:
+            ins = self.text.index("insert")
+            line_no = ins.split(".")[0]
+            start_idx, end_idx = f"{line_no}.0", f"{line_no}.end"
+        self.text.mark_set("end_delete_mark", end_idx)
+        self.text.mark_gravity("end_delete_mark", "right")
+        self._end_delete_anchor = start_idx
+        start_line = int(self.text.index(start_idx).split(".")[0])
+        end_line = int(self.text.index("end_delete_mark").split(".")[0])
+        total_lines = int(self.text.index("end-1c").split(".")[0])
+        lo, hi = sorted((start_line, end_line))
+        self.marked_lines.update(range(max(1, lo), min(total_lines, hi) + 1))
+        self.marker_anchor = hi
+        self._sync_locked_markers_cache()
+        self._redraw_gutter()
+
+    def _delete_to_marked_end(self):
+        if self._markers_locked() or getattr(self, "file_locked", False):
+            return
+        if "end_delete_mark" not in self.text.mark_names():
+            return
+        end_idx = self.text.index("end_delete_mark")
+        rng = self._get_active_protected_range() if hasattr(self, "_get_active_protected_range") else None
+        start_idx = rng[0] if rng else getattr(self, "_end_delete_anchor", None)
+        if not start_idx:
+            return
+        if self.text.compare(start_idx, ">", end_idx):
+            start_idx, end_idx = end_idx, start_idx
+        if self.text.compare(start_idx, "==", end_idx):
+            self.text.mark_unset("end_delete_mark")
+            self._end_delete_anchor = None
+            return
+        self._push_undo_checkpoint("delete_marked_end")
+        del_start = f"{start_idx.split('.')[0]}.0" if start_idx.endswith(".0") and end_idx.endswith(".end") else start_idx
+        del_end = f"{end_idx}+1c" if del_start.endswith(".0") and self.text.compare(f"{end_idx}+1c", "<=", "end") else end_idx
+        self.text.delete(del_start, del_end)
+        self.text.mark_unset("end_delete_mark")
+        self._end_delete_anchor = None
+        if hasattr(self, "_clear_protected_highlight"):
+            self._clear_protected_highlight()
+        self._redraw_gutter()
+
     def _redraw_gutter(self):
         s = self.skin
         self.gutter.delete("all")

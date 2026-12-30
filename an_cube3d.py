@@ -140,7 +140,9 @@ class Cube3DMixin:
                 if path.lower().endswith((".exe", ".bat", ".cmd", ".com")):
                     os.startfile(path)
                 else:
-                    self._active_cube = "cube2" if os.path.basename(path).lower() != "readme.md" else "cube1"
+                    target_cube = "cube2" if os.path.basename(path).lower() != "readme.md" else "cube1"
+                    if hasattr(self, "_switch_cube_indicator") and getattr(self, "_active_cube", "cube1") != target_cube:
+                        self._switch_cube_indicator(target_cube)
                     self.load_file(path)
 
         def on_right_click(e):

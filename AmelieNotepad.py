@@ -223,24 +223,11 @@ class AmelieNotepad(
         readme_c2 = self._find_asset(["READMECore2.txt", "ReadmeCore2.txt", "readmeCore2.txt"])
         self._cube2_spec_path = os.path.abspath(readme_c2) if readme_c2 and os.path.isfile(readme_c2) else None
         self._cube3d_win = None
-        self._cube_face_files = {
-            "FRONT": os.path.abspath(self.current_file) if self.current_file else self._find_asset(["README.md", "readme.md"]),
-            "RIGHT": None,
-            "BACK": None,
-            "LEFT": None,
-            "TOP": None,
-            "BOTTOM": None,
-        }
-        saved_faces = self.settings.get("cube_face_files")
-        if isinstance(saved_faces, dict):
-            for side in self.CUBE_FACE_ORDER:
-                p = saved_faces.get(side)
-                if isinstance(p, str) and p and os.path.exists(p):
-                    self._cube_face_files[side] = os.path.abspath(p)
+        self.init_fresh_readme_cube_faces(clear_saved=True)
         if self.current_file:
             self._cube_slots["cube1"]["tabs"] = [self.current_file]
             self._cube_slots["cube1"]["active"] = self.current_file
-            if not self._cube_face_files["FRONT"]:
+            if not self._cube_face_files.get("FRONT"):
                 self._cube_face_files["FRONT"] = os.path.abspath(self.current_file)
 
         self._apply_core_theme_colors()

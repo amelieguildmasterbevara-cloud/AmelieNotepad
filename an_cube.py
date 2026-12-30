@@ -163,14 +163,8 @@ class CubeMixin:
 
         all_tabs = getattr(self, "_all_doc_tabs", {})
         owners = getattr(self, "_cube_owners", {})
-        self.protected_range = None
-        self._last_protected_range = None
+        cur_prot = self.protected_range or self._get_active_protected_range()
         self._last_search_match = None
-        self.text.tag_remove("protected_hl", "1.0", tk.END)
-        self.text.tag_remove("protected_hl_blur", "1.0", tk.END)
-        self.text.tag_remove("search_active", "1.0", tk.END)
-        self.text.tag_remove("save_flash", "1.0", tk.END)
-        self.text.tag_remove("sel", "1.0", tk.END)
         cur_cube = getattr(self, "_active_cube", "cube1")
         for t in self.doc_tabs:
             p = t.get("path")
@@ -182,19 +176,27 @@ class CubeMixin:
             all_tabs[key] = dict(
                 t,
                 cube=pinned,
+                protected_range=t.get("protected_range"),
                 marked_lines=set(t.get("marked_lines", ())),
                 saved_lines=list(t.get("saved_lines", [])),
             )
         self._cube_owners = owners
         self._all_doc_tabs = all_tabs
 
-        cur_prot = self.protected_range
         if 0 <= self.active_tab_idx < len(self.doc_tabs):
             self.doc_tabs[self.active_tab_idx]["protected_range"] = cur_prot
             cur_tab = self.doc_tabs[self.active_tab_idx]
             cur_key = os.path.normcase(os.path.abspath(cur_tab["path"])) if cur_tab.get("path") else f"__untitled_{id(cur_tab)}"
             if cur_key in all_tabs:
                 all_tabs[cur_key]["protected_range"] = cur_prot
+
+        self.protected_range = None
+        self._last_protected_range = cur_prot
+        self.text.tag_remove("protected_hl", "1.0", tk.END)
+        self.text.tag_remove("protected_hl_blur", "1.0", tk.END)
+        self.text.tag_remove("search_active", "1.0", tk.END)
+        self.text.tag_remove("save_flash", "1.0", tk.END)
+        self.text.tag_remove("sel", "1.0", tk.END)
 
         self._finish_cube_switch(cube_name, cur_cube, cur_prot, prev_order, all_tabs, owners)
         self.refresh_cube2_3d_window()
@@ -300,45 +302,32 @@ class CubeMixin:
         self.refresh_cube2_3d_window()
         return free_side
 
+    def init_fresh_readme_cube_faces(self, clear_saved=True):
+        faces = {k: None for k in self.CUBE_FACE_ORDER}
+        readme1 = self._find_asset(["README.md", "readme.md"])
+        readme2 = self._find_asset(["READMECore2.txt", "ReadmeCore2.txt", "readmeCore2.txt"])
+        if readme1 and os.path.isfile(readme1):
+            faces["FRONT"] = os.path.abspath(readme1)
+        if readme2 and os.path.isfile(readme2):
+            second_side = "RIGHT" if "RIGHT" in faces else next(iter(faces), None)
+            if second_side and not faces.get(second_side):
+                faces[second_side] = os.path.abspath(readme2)
+        self._cube_face_files = faces
+        if clear_saved:
+            if hasattr(self, "settings") and isinstance(self.settings, dict):
+                self.settings["cube_face_files"] = {k: v for k, v in faces.items() if v}
+            if hasattr(self, "_save_settings"):
+                self._save_settings()
+        self.refresh_cube2_3d_window()
+        return faces
+
     def sync_cube_sides_from_tabs(self, max_sides=6):
         faces = getattr(self, "_cube_face_files", None)
         if not isinstance(faces, dict):
-            faces = {k: None for k in self.CUBE_FACE_ORDER}
-            self._cube_face_files = faces
-
+            return self.init_fresh_readme_cube_faces(clear_saved=False)
         readme = self._find_asset(["README.md", "readme.md"])
         if readme and not faces.get("FRONT"):
             faces["FRONT"] = os.path.abspath(readme)
-
-        tab_paths = []
-        seen = set()
-        for tab in getattr(self, "doc_tabs", []):
-            p = tab.get("path")
-            if not p or not os.path.isfile(p):
-                continue
-            ap = os.path.abspath(p)
-            norm = os.path.normcase(ap)
-            if norm in seen:
-                continue
-            seen.add(norm)
-            tab_paths.append(ap)
-            if len(tab_paths) >= max_sides:
-                break
-
-        order = self.CUBE_FACE_ORDER[:max_sides]
-        idx = 0
-        for side in order:
-            if side == "FRONT" and faces.get("FRONT"):
-                continue
-            while idx < len(tab_paths):
-                candidate = tab_paths[idx]
-                idx += 1
-                if os.path.normcase(candidate) == os.path.normcase(faces.get("FRONT") or "") and side != "FRONT":
-                    continue
-                faces[side] = candidate
-                break
-
-        self._save_settings()
         self.refresh_cube2_3d_window()
         return faces
 

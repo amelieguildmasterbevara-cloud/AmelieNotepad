@@ -306,21 +306,30 @@ class FilesMixin:
                 self._apply_topmost(True, save=False)
         if not confirmed:
             return
-        self._clear_protected_highlight()
-        self.text.edit_separator()
-        self.text.delete("1.0", tk.END)
-        self.text.insert("1.0", baseline)
-        self.text.edit_separator()
-        self._undo_checkpoints.clear()
-        self.marked_lines.clear()
-        self.text.mark_set("insert", "1.0")
-        self.text.see("1.0")
-        self._on_content_changed()
-        self._update_cursor_status()
-        self._snapshot_current_tab()
-        self.text.focus_force()
+        try:
+            if hasattr(self, "_clear_protected_highlight"):
+                self._clear_protected_highlight()
+            self.text.edit_separator()
+            self.text.delete("1.0", tk.END)
+            self.text.insert("1.0", baseline)
+            self.text.edit_separator()
+            if hasattr(self, "_undo_checkpoints"):
+                self._undo_checkpoints.clear()
+            if hasattr(self, "marked_lines"):
+                self.marked_lines.clear()
+            self.text.mark_set("insert", "1.0")
+            self.text.see("1.0")
+            if hasattr(self, "_on_content_changed"):
+                self._on_content_changed()
+            if hasattr(self, "_update_cursor_status"):
+                self._update_cursor_status()
+            if hasattr(self, "_snapshot_current_tab"):
+                self._snapshot_current_tab()
+            self.text.focus_force()
+        except Exception as exc:
+            messagebox.showerror("Restore Error", f"Could not restore opened version:\n{exc}", parent=self.root)
 
-    def save_file(self, silent=False):
+    def save_file(self, silent=False, save_all_tabs=True):
         if not self.current_file:
             path = filedialog.asksaveasfilename(title="Save File", defaultextension=".lua", filetypes=[("Lua Files", "*.lua"), ("Text Files", "*.txt"), ("All Files", "*.*")])
             if not path:
@@ -335,6 +344,16 @@ class FilesMixin:
                 os.fsync(f.fileno())
             changed_ranges = self._get_manipulated_ranges()
             self._set_saved_snapshot()
+            if hasattr(self, "_snapshot_current_tab"):
+                self._snapshot_current_tab()
+            if save_all_tabs and hasattr(self, "_save_tab_at"):
+                tabs = list(getattr(self, "doc_tabs", []))
+                active_idx = getattr(self, "active_tab_idx", -1)
+                for idx, tab in enumerate(tabs):
+                    if idx == active_idx or not tab.get("path"):
+                        continue
+                    if tab.get("content", "").split("\n") != tab.get("saved_lines", []):
+                        self._save_tab_at(idx)
             self._update_title()
             self._redraw_gutter()
             if not silent and changed_ranges:

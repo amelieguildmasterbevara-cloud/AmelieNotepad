@@ -24,6 +24,7 @@ class TabsMixin:
             "saved_lines": list(self.saved_lines),
             "marked_lines": set(self.marked_lines),
             "protected_range": self.protected_range,
+            "yview": self.text.yview()[0],
             "insert": self.text.index("insert"),
         }
         if not entry.get("path"):
@@ -272,10 +273,10 @@ class TabsMixin:
         if not (0 <= idx < len(self.doc_tabs)):
             return
         if self.current_file and self._has_unsaved_changes():
+            if hasattr(self, "_write_backup_text"):
+                self._write_backup_text(self.text.get("1.0", "end-1c"), tag="onswitch")
             self.save_file(silent=True)
         self._snapshot_current_tab()
-        for t in self.doc_tabs:
-            t["protected_range"] = None
         self.protected_range = None
         self.text.tag_remove("protected_hl", "1.0", tk.END)
         self.text.tag_remove("protected_hl_blur", "1.0", tk.END)
@@ -299,7 +300,10 @@ class TabsMixin:
         if saved_prot:
             self._apply_protected_range(*saved_prot)
         self.text.mark_set("insert", tab["insert"])
-        self.text.see(tab["insert"])
+        if "yview" in tab and tab["yview"] is not None:
+            self.text.yview_moveto(tab["yview"])
+        else:
+            self.text.see(tab["insert"])
         tab_cube = tab.get("cube") or getattr(self, "_active_cube", "cube1")
         if tab_cube in ("cube1", "cube2"):
             self._active_cube = tab_cube
