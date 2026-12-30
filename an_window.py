@@ -201,8 +201,8 @@ class WindowMixin:
             WM_SETCURSOR = 0x0020
             HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT = 10, 11, 12, 13, 14
             HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT = 15, 16, 17
-            BORDER_MARGIN = 12
-            CORNER_MARGIN = 15
+            BORDER_MARGIN = 6
+            CORNER_MARGIN = 12
 
             user32.LoadCursorW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
             user32.LoadCursorW.restype = ctypes.c_void_p
@@ -235,11 +235,10 @@ class WindowMixin:
                 val = int(ctypes.c_longlong(lp).value) if is_64 else int(ctypes.c_long(lp).value)
                 x = ctypes.c_short(val & 0xFFFF).value
                 y = ctypes.c_short((val >> 16) & 0xFFFF).value
-                corner_sz = max(BORDER_MARGIN, CORNER_MARGIN)
-                in_left = rect.left <= x < rect.left + corner_sz
-                in_right = rect.right - corner_sz <= x < rect.right
-                in_top = rect.top <= y < rect.top + corner_sz
-                in_bottom = rect.bottom - corner_sz <= y < rect.bottom
+                in_left = rect.left <= x < rect.left + CORNER_MARGIN
+                in_right = rect.right - CORNER_MARGIN <= x < rect.right
+                in_top = rect.top <= y < rect.top + CORNER_MARGIN
+                in_bottom = rect.bottom - CORNER_MARGIN <= y < rect.bottom
 
                 if in_top and in_left:
                     return HTTOPLEFT
@@ -249,16 +248,6 @@ class WindowMixin:
                     return HTBOTTOMLEFT
                 if in_bottom and in_right:
                     return HTBOTTOMRIGHT
-
-                # Outside the corner boxes: only straight edges
-                if rect.left <= x < rect.left + BORDER_MARGIN:
-                    return HTLEFT
-                if rect.right - BORDER_MARGIN <= x < rect.right:
-                    return HTRIGHT
-                if rect.top <= y < rect.top + BORDER_MARGIN:
-                    return HTTOP
-                if rect.bottom - BORDER_MARGIN <= y < rect.bottom:
-                    return HTBOTTOM
                 return None
 
             class POINT(ctypes.Structure):
@@ -291,12 +280,9 @@ class WindowMixin:
                     if hit is not None:
                         return hit
                 if msg == WM_SETCURSOR and self.root.state() != "iconic":
-                    hit_hwnd = wparam
-                    hit = int(lparam) & 0xFFFF
-                    if hit > 32767:
-                        hit -= 65536
-                    cur = cursor_map.get(hit)
-                    if cur and hit_hwnd == h:
+                    hit_code = int(ctypes.c_long(lparam).value) & 0xFFFF
+                    cur = cursor_map.get(hit_code)
+                    if cur and hit_code in (HTTOPLEFT, HTTOPRIGHT, HTBOTTOMLEFT, HTBOTTOMRIGHT):
                         user32.SetCursor(cur)
                         return 1
                 return CallWindowProc(prev, h, msg, wparam, lparam)
@@ -570,13 +556,20 @@ class WindowMixin:
                 self.root.geometry(f"{w}x{h}")
         return "break"
 
-    def _end_edge_resize(self, _event=None):
-        if getattr(self, "_edge_resize", None) is not None:
-            self._edge_resize = None
-            try:
-                self._save_settings()
-            except Exception:
-                pass
-        
-        self._sync_bg_canvas()
+    def _end_edge_resize(self, event=None):
+        try:
+            if getattr(self, "_edge_resize", None) is not None:
+                self._edge_resize = None
+                self._last_edge_rect = None
+                try:
+                    self._save_settings()
+                except Exception:
+                    pass
+        finally:
+            if event is not None and getattr(event, "widget", None) is not None:
+                try:
+                    event.widget.grab_release()
+                except Exception:
+                    pass
+            self._sync_bg_canvas()
         return "break"

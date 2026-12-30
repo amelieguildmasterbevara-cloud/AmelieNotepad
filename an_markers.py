@@ -141,14 +141,31 @@ class MarkersMixin:
             return
         rng = self._get_active_protected_range() if hasattr(self, "_get_active_protected_range") else None
         if rng:
-            start_idx, end_idx = rng
+            start_idx, _old_end = rng
+            line_no = self.text.index(start_idx).split(".")[0]
+            end_idx = self.text.index(f"{line_no}.end")
         else:
             ins = self.text.index("insert")
             line_no = ins.split(".")[0]
-            start_idx, end_idx = f"{line_no}.0", f"{line_no}.end"
+            start_idx = f"{line_no}.0"
+            end_idx = self.text.index(f"{line_no}.end")
+
         self.text.mark_set("end_delete_mark", end_idx)
         self.text.mark_gravity("end_delete_mark", "right")
         self._end_delete_anchor = start_idx
+
+        if hasattr(self, "_apply_protected_range"):
+            self._apply_protected_range(start_idx, end_idx)
+        else:
+            self.text.tag_remove("protected_hl", "1.0", "end")
+            self.text.tag_add("protected_hl", start_idx, end_idx)
+            self.text.tag_raise("protected_hl")
+            self.protected_range = (start_idx, end_idx)
+
+        self.text.mark_set("insert", end_idx)
+        self.text.see(end_idx)
+        self.text.focus_set()
+
         start_line = int(self.text.index(start_idx).split(".")[0])
         end_line = int(self.text.index("end_delete_mark").split(".")[0])
         total_lines = int(self.text.index("end-1c").split(".")[0])
@@ -157,6 +174,36 @@ class MarkersMixin:
         self.marker_anchor = hi
         self._sync_locked_markers_cache()
         self._redraw_gutter()
+        self._blink_f4_end(end_idx)
+
+    def _blink_f4_end(self, end_idx, pulses_left=6):
+        job = getattr(self, "_f4_blink_job", None)
+        if job is not None and pulses_left == 6:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+            self._f4_blink_job = None
+
+        accent = getattr(self, "skin", {}).get("accent", "#ffaa00")
+        self.text.tag_configure("f4_end_blink", background=accent, foreground="#000000")
+        self.text.tag_remove("f4_end_blink", "1.0", "end")
+
+        if pulses_left <= 0:
+            self._f4_blink_job = None
+            return
+
+        anchor = "end_delete_mark" if "end_delete_mark" in self.text.mark_names() else end_idx
+        pos = self.text.index(anchor)
+        prev_char = self.text.index(f"{pos}-1c") if self.text.compare(pos, ">", f"{pos.split('.')[0]}.0") else pos
+        if pulses_left % 2 == 0 and self.text.compare(prev_char, "<", pos):
+            self.text.tag_add("f4_end_blink", prev_char, pos)
+            self.text.tag_raise("f4_end_blink")
+
+        self._f4_blink_job = self.root.after(
+            260,
+            lambda: self._blink_f4_end(end_idx, pulses_left - 1),
+        )
 
     def _delete_to_marked_end(self):
         if self._markers_locked() or getattr(self, "file_locked", False):

@@ -22,7 +22,7 @@ class UiMixin:
         for edge, bar in self._edge_bars.items():
             bar.bind("<ButtonPress-1>", lambda e, k=edge: (self._begin_edge_resize(k, e), e.widget.grab_set())[0])
             bar.bind("<B1-Motion>", self._drag_edge_resize)
-            bar.bind("<ButtonRelease-1>", lambda e: (e.widget.grab_release(), self._end_edge_resize(e))[1])
+            bar.bind("<ButtonRelease-1>", self._end_edge_resize)
 
         self.outer_frame = tk.Frame(self.root, bg=s["border"], bd=0, highlightthickness=0)
         self.outer_frame.pack(fill=tk.BOTH, expand=True, padx=0, pady=0)

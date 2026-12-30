@@ -87,7 +87,11 @@ class ProtectedMixin:
         if not self.drag_anchor:
             return
         cur_idx = self.text.index(f"@{x},{y}")
-        if x >= self.text.winfo_width() - 4:
+        at_right_edge = (
+            x >= self.text.winfo_width() - 1
+            or (getattr(self, "drag_last_x", x) >= self.text.winfo_width() - 10 and self.text.xview()[1] >= 0.999)
+        )
+        if at_right_edge:
             line_no = cur_idx.split(".")[0]
             cur_idx = self.text.index(f"{line_no}.end")
         if cur_idx == getattr(self, "_last_drag_idx", None):
@@ -101,7 +105,9 @@ class ProtectedMixin:
             caret_idx = cur_idx
         self.text.mark_set("insert", caret_idx)
         if getattr(self, "_drag_cleared_protected", False) is False:
-            self.text.tag_remove("protected_hl", "1.0", tk.END)
+            if self.protected_range:
+                p_start, p_end = self.protected_range
+                self.text.tag_remove("protected_hl", p_start, p_end)
             self._drag_cleared_protected = True
         prev_start, prev_end = getattr(self, "_last_sel_range", (None, None))
         if self.text.compare(self.drag_anchor, "<", cur_idx):
@@ -149,8 +155,8 @@ class ProtectedMixin:
         scrolled = False
         edge_dx = max(0, x - (w - 10)) if x > w - 10 else (min(0, x - 10) if x < 10 else 0)
         edge_dy = max(0, y - (h - 10)) if y > h - 10 else (min(0, y - 10) if y < 10 else 0)
-        step_x = max(-10, min(10, int(edge_dx * 0.1425) + (2 if edge_dx > 0 else (-2 if edge_dx < 0 else 0))))
-        step_y = max(-12, min(12, int(edge_dy * 0.171) + (2 if edge_dy > 0 else (-2 if edge_dy < 0 else 0))))
+        step_x = max(-10, min(10, int(edge_dx * 0.0425) + (2 if edge_dx > 0 else (-2 if edge_dx < 0 else 0))))
+        step_y = max(-12, min(12, int(edge_dy * 0.071) + (2 if edge_dy > 0 else (-2 if edge_dy < 0 else 0))))
         if edge_dx:
             self.text.xview_scroll(step_x, "units")
             scrolled = True
@@ -185,7 +191,6 @@ class ProtectedMixin:
         self.text.tag_add("protected_hl", s, e)
         self.text.tag_raise("protected_hl")
         self.text.tag_lower("marked_line")
-        self.root.after(20, lambda: self._reapply_protected_highlight() if self.protected_range else None)
 
     def _reapply_protected_highlight(self):
         if self.protected_range:

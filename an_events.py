@@ -2,13 +2,29 @@ import time
 
 
 class EventsMixin:
+    def _play_undo_sound(self):
+        try:
+            import os
+            import sys
+            if sys.platform == "win32":
+                import winsound
+                wav_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "undo.wav")
+                if os.path.isfile(wav_path):
+                    winsound.PlaySound(wav_path, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+                else:
+                    winsound.MessageBeep(winsound.MB_ICONASTERISK)
+            else:
+                self.root.bell()
+        except Exception:
+            pass
+
     def _bind_events(self):
         self.text.bind("<Control-d>", lambda e: "break")
         self.text.bind("<Control-D>", lambda e: "break")
-        self.root.bind("<Control-z>", lambda e: (self._undo_checkpointed("Ctrl+Z"), "break")[1])
-        self.root.bind("<Control-Z>", lambda e: (self._undo_checkpointed("Ctrl+Z"), "break")[1])
-        self.root.bind("<Alt-z>", lambda e: (self._undo_checkpointed("Alt+Z"), "break")[1])
-        self.root.bind("<Alt-Z>", lambda e: (self._undo_checkpointed("Alt+Z"), "break")[1])
+        self.root.bind("<Control-z>", lambda e: (self._undo_checkpointed("Ctrl+Z"), self._play_undo_sound(), "break")[2])
+        self.root.bind("<Control-Z>", lambda e: (self._undo_checkpointed("Ctrl+Z"), self._play_undo_sound(), "break")[2])
+        self.root.bind("<Alt-z>", lambda e: (self._undo_checkpointed("Alt+Z"), self._play_undo_sound(), "break")[2])
+        self.root.bind("<Alt-Z>", lambda e: (self._undo_checkpointed("Alt+Z"), self._play_undo_sound(), "break")[2])
         self.root.bind("<Control-o>", lambda e: (self.open_file_dialog(), "break")[1])
         self.root.bind("<Control-r>", lambda e: (self.restore_opened_version(), "break")[1])
         self.root.bind("<Control-R>", lambda e: (self.restore_opened_version(), "break")[1])
@@ -54,7 +70,6 @@ class EventsMixin:
         self.gutter.bind("<Shift-Button-1>", self._on_gutter_shift_click)
         self.root.bind("<Control-m>", lambda e: (self._toggle_marker_at_cursor(), "break")[1])
         self.root.bind("<Control-Shift-M>", lambda e: (self._mark_range_to_cursor(), "break")[1])
-        self.text.bind("<F4>", lambda e: (self._mark_end_from_protected_or_line(), "break")[1])
         self.root.bind("<F4>", lambda e: (self._mark_end_from_protected_or_line(), "break")[1])
         self.root.bind("<Control-Alt-Delete>", lambda e: (self._delete_to_marked_end(), "break")[1])
         self.text.bind("<F2>", self._on_jump_marked_next)
@@ -88,17 +103,24 @@ class EventsMixin:
             return
         self._refocus_pending = False
         self._focus_lost_at = 0.0
-        if self.always_on_top:
+        now = time.monotonic()
+        if self.always_on_top and now - getattr(self, "_last_topmost_at", 0.0) > 0.5:
+            self._last_topmost_at = now
             self._set_win32_topmost(True)
         if self.search_bar.winfo_ismapped() or self.goto_bar.winfo_ismapped():
             return
-        if self.protected_range:
+        if self.protected_range and not self.text.tag_ranges("protected_hl"):
             self.root.after_idle(self._reapply_protected_highlight)
 
     def _check_focus_lost(self):
         try:
+            if getattr(self, "is_dragging", False):
+                return
             focus_widget = self.root.focus_get()
-            if focus_widget is None or self.root.focus_displayof() is None:
+            display_focus = self.root.focus_displayof()
+            if focus_widget is not None and display_focus is not None:
+                return
+            if focus_widget is None or display_focus is None:
                 self._focus_lost_at = time.monotonic()
                 self._refocus_pending = True
                 self._stop_drag_scroll()
