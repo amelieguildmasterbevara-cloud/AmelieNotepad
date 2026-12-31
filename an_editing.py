@@ -352,7 +352,12 @@ class EditingMixin:
             pass
 
     def _on_text_yscroll(self, first, last):
-        self.v_scroll.set(first, last)
+        v_scroll = getattr(self, "v_scroll", None)
+        if v_scroll is not None:
+            try:
+                v_scroll.set(first, last)
+            except tk.TclError:
+                pass
         self._schedule_gutter_redraw()
 
     def _on_scrollbar_y(self, *args):

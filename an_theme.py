@@ -60,12 +60,12 @@ class ThemeMixin:
         self.ui_font = self._resolve_font(s["ui_font"])
         self.ui_font_bold = self._resolve_font(s["ui_font_bold"])
 
-        self.root.configure(bg=s["border"])
-        self.outer_frame.configure(bg=s["border"])
+        self.root.configure(bg=s["bg_main"])
+        self.outer_frame.configure(bg=s["bg_main"])
         self.outer_frame.pack_configure(padx=0, pady=0)
         if hasattr(self, "_edge_bars"):
             for bar in self._edge_bars.values():
-                bar.configure(bg=s["border"])
+                bar.configure(bg=s["bg_main"])
         self._apply_dwm_colors()
 
         self.title_bar.configure(bg=s["bg_panel"])
@@ -82,8 +82,8 @@ class ThemeMixin:
         if hasattr(self, "_sync_cube2_row"):
             self._sync_cube2_row()
         self._refresh_cube_indicator_styles()
-        self.top_border.configure(bg=s["border"])
-        self.bottom_border.configure(bg=s["border"])
+        self.top_border.configure(bg=s["bg_main"])
+        self.bottom_border.configure(bg=s["bg_main"])
         self.status_bar.configure(bg=s["bg_panel"])
         self.editor_container.configure(bg=s["bg_main"])
         self.gutter.configure(bg=s["gutter_bg"])
@@ -111,7 +111,7 @@ class ThemeMixin:
         self.floating_bear.configure(bg=s["bg_panel"])
 
         self.search_bar.configure(bg=s["bg_panel"])
-        self.search_border.configure(bg=s["border"])
+        self.search_border.configure(bg=s["bg_main"])
         search_font = (self.ui_font[0], 11)
         search_bold = (self.ui_font[0], 11, "bold")
         self.search_lbl.configure(bg=s["bg_panel"], fg=s["accent"], font=search_bold)
@@ -119,7 +119,7 @@ class ThemeMixin:
         self.search_count_lbl.configure(bg=s["bg_panel"], fg=s["title_fg"], font=search_bold)
 
         self.goto_bar.configure(bg=s["bg_panel"])
-        self.goto_border.configure(bg=s["border"])
+        self.goto_border.configure(bg=s["bg_main"])
         self.goto_lbl.configure(bg=s["bg_panel"], fg=s["accent"], font=self.ui_font_bold)
         self.goto_entry.configure(bg=s["bg_input"], fg=s["text_fg"], insertbackground=s["accent"], selectbackground=s["highlight_bg"], selectforeground=s["highlight_fg"], font=self.ui_font)
 
@@ -137,9 +137,6 @@ class ThemeMixin:
             insertbackground=s["accent"], selectbackground=s["highlight_bg"], selectforeground=s["highlight_fg"],
         )
         self._sync_bg_canvas()
-
-        for scrollbar in (self.v_scroll, self.h_scroll):
-            scrollbar.configure_palette(s["scroll_trough"], s["scroll_thumb"], s["scroll_active"], s["border"])
 
         self.text.tag_configure(
             "protected_hl",
@@ -254,3 +251,9 @@ class ThemeMixin:
 
     def toggle_topmost(self):
         self._apply_topmost(not self.always_on_top, save=True)
+
+    def _show_bear_card(self, _event=None):
+        return "break"
+
+    def _hide_bear_card(self, _event=None):
+        return "break"

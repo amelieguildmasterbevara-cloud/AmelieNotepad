@@ -42,6 +42,7 @@ class EventsMixin:
         self.root.bind("<Control-X>", self._cut_protected_or_sel)
         self.text.bind("<<Cut>>", self._cut_protected_or_sel)
         self.root.bind("<Escape>", self._on_escape)
+        self.root.bind("<End>", self._on_end_close_cube3d)
         self.root.bind("<Configure>", self._schedule_geometry_save)
         self.root.bind("<Configure>", self._on_root_configure_reflow, add="+")
         self.root.bind("<FocusOut>", self._on_root_focus_out)
@@ -160,4 +161,21 @@ class EventsMixin:
             return "break"
         if self.protected_range:
             self._clear_protected_highlight()
+            return "break"
+
+    def _on_end_close_cube3d(self, _event=None):
+        win = getattr(self, "_cube3d_win", None)
+        if win is not None:
+            try:
+                if win.winfo_exists():
+                    job = getattr(win, "_cube3d_job", None)
+                    if job is not None:
+                        try:
+                            win.after_cancel(job)
+                        except Exception:
+                            pass
+                    win.destroy()
+            except Exception:
+                pass
+            self._cube3d_win = None
             return "break"

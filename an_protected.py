@@ -155,7 +155,7 @@ class ProtectedMixin:
         scrolled = False
         edge_dx = max(0, x - (w - 10)) if x > w - 10 else (min(0, x - 10) if x < 10 else 0)
         edge_dy = max(0, y - (h - 10)) if y > h - 10 else (min(0, y - 10) if y < 10 else 0)
-        step_x = max(-10, min(10, int(edge_dx * 0.0425) + (2 if edge_dx > 0 else (-2 if edge_dx < 0 else 0))))
+        step_x = max(-14, min(14, int(edge_dx * 0.06) + (3 if edge_dx > 0 else (-3 if edge_dx < 0 else 0))))
         step_y = max(-12, min(12, int(edge_dy * 0.071) + (2 if edge_dy > 0 else (-2 if edge_dy < 0 else 0))))
         if edge_dx:
             self.text.xview_scroll(step_x, "units")

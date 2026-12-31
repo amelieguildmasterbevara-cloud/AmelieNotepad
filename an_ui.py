@@ -1,5 +1,4 @@
 import tkinter as tk
-from an_scrollbar import SkinScrollbar
 
 
 class UiMixin:
@@ -7,12 +6,12 @@ class UiMixin:
 
         s = self.skin
 
-        edge_cfg = {"bg": s["border"], "bd": 0, "highlightthickness": 0}
+        edge_cfg = {"bg": s["bg_main"], "bd": 0, "highlightthickness": 0}
         self._edge_bars = {
             "n": tk.Frame(self.root, height=1, cursor="sb_v_double_arrow", **edge_cfg),
-            "s": tk.Frame(self.root, height=2, cursor="sb_v_double_arrow", **edge_cfg),
-            "w": tk.Frame(self.root, width=2, cursor="sb_h_double_arrow", **edge_cfg),
-            "e": tk.Frame(self.root, width=2, cursor="sb_h_double_arrow", **edge_cfg),
+            "s": tk.Frame(self.root, height=1, cursor="sb_v_double_arrow", **edge_cfg),
+            "w": tk.Frame(self.root, width=1, cursor="sb_h_double_arrow", **edge_cfg),
+            "e": tk.Frame(self.root, width=1, cursor="sb_h_double_arrow", **edge_cfg),
         }
         self._edge_bars["n"].pack(side=tk.TOP, fill=tk.X)
         self._edge_bars["s"].pack(side=tk.BOTTOM, fill=tk.X)
@@ -24,7 +23,7 @@ class UiMixin:
             bar.bind("<B1-Motion>", self._drag_edge_resize)
             bar.bind("<ButtonRelease-1>", self._end_edge_resize)
 
-        self.outer_frame = tk.Frame(self.root, bg=s["border"], bd=0, highlightthickness=0)
+        self.outer_frame = tk.Frame(self.root, bg=s["bg_main"], bd=0, highlightthickness=0)
         self.outer_frame.pack(fill=tk.BOTH, expand=True, padx=0, pady=0)
 
         self.title_bar = tk.Frame(self.outer_frame, bg=s["bg_panel"], height=30)
@@ -218,7 +217,7 @@ class UiMixin:
         self.goto_close_btn = tk.Button(self.goto_bar, text="\u2715", command=self.hide_goto, **btn_style)
         self.goto_close_btn.pack(side=tk.RIGHT, padx=6)
 
-        self.bottom_border = tk.Frame(self.outer_frame, bg=s["border"], height=1)
+        self.bottom_border = tk.Frame(self.outer_frame, bg=s["bg_main"], height=1)
         self.bottom_border.pack(side=tk.BOTTOM, fill=tk.X)
 
         self.status_bar = tk.Frame(self.outer_frame, bg=s["bg_panel"], height=24)
@@ -245,12 +244,6 @@ class UiMixin:
         self.gutter_divider = tk.Frame(self.editor_container, bg=s["gutter_divider"], width=1)
         self.gutter_divider.pack(side=tk.LEFT, fill=tk.Y)
 
-        self.v_scroll = SkinScrollbar(self.editor_container, orient=tk.VERTICAL)
-        self.v_scroll.pack(side=tk.RIGHT, fill=tk.Y)
-
-        self.h_scroll = SkinScrollbar(self.editor_container, orient=tk.HORIZONTAL)
-        self.h_scroll.pack(side=tk.BOTTOM, fill=tk.X)
-
         self.bg_canvas = tk.Canvas(
             self.editor_container, bg=s["bg_main"], bd=0, highlightthickness=0
         )
@@ -263,7 +256,7 @@ class UiMixin:
             spacing1=s["line_spacing"], spacing3=s["line_spacing"],
           undo=True, autoseparators=False, maxundo=-1, wrap=tk.NONE, bd=0,
           highlightthickness=0, selectborderwidth=0, padx=10, pady=8,
-            yscrollcommand=self._on_text_yscroll, xscrollcommand=self.h_scroll.set,
+            yscrollcommand=self._on_text_yscroll,
         )
         self._text_win_id = self.bg_canvas.create_window(0, 0, window=self.text, anchor="nw")
         self.bg_canvas.bind("<Configure>", self._sync_bg_canvas)
@@ -276,8 +269,6 @@ class UiMixin:
         for seq in ("<ButtonRelease-1>", "<B1-Motion>"):
             self.floating_bear.bind(seq, self._focus_editor_only)
         self.floating_bear.bind("<Double-Button-1>", lambda e: (self._open_search_bar_internal(), "break")[1])
-        self.floating_bear.bind("<Enter>", self._show_bear_card, add="+")
-        self.floating_bear.bind("<Leave>", self._hide_bear_card, add="+")
         self.floating_bear.bind("<Button-3>", lambda e: self.return_to_last_click(), add="+")
         self._md_viewer_win = None
 
@@ -285,9 +276,6 @@ class UiMixin:
         if self.bear_toggle_on:
             self.floating_bear.place(relx=1.0, x=-34, y=10, anchor="ne")
             self.floating_bear.lift()
-
-        self.v_scroll.command = self._on_scrollbar_y
-        self.h_scroll.command = self.text.xview
 
         for widget in (self.title_bar, self.title_lbl):
             widget.bind("<ButtonPress-1>", self._start_window_drag)
