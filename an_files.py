@@ -4,6 +4,7 @@ import datetime
 import tkinter as tk
 from tkinter import filedialog
 from tkinter import messagebox
+from an_common import SCRATCH_NOTES, ensure_scratch_note, get_scratch_note_path
 
 
 class FilesMixin:
@@ -49,7 +50,8 @@ class FilesMixin:
         if not self.current_file:
             return
         base = os.path.basename(self.current_file)
-        if base.lower() == "readme.md":
+        scratch_names = {entry["filename"].lower() for entry in SCRATCH_NOTES.values()}
+        if base.lower() in scratch_names:
             return
         try:
             stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -66,13 +68,27 @@ class FilesMixin:
             self.load_file(path)
 
     def save_as_file(self):
-        initial_name = os.path.basename(self.current_file) if self.current_file else ""
-        initial_dir = os.path.dirname(self.current_file) if self.current_file else self.app_dir
-        path = filedialog.asksaveasfilename(title="Save As", initialdir=initial_dir, initialfile=initial_name, filetypes=[("All Files", "*.*"), ("Lua Files", "*.lua"), ("Text Files", "*.txt")])
+        previous_file = self.current_file
+        initial_name = os.path.basename(previous_file) if previous_file else ""
+        initial_dir = os.path.dirname(previous_file) if previous_file else self.app_dir
+        path = filedialog.asksaveasfilename(
+            title="Save As",
+            initialdir=initial_dir,
+            initialfile=initial_name,
+            filetypes=[("All Files", "*.*"), ("Lua Files", "*.lua"), ("Text Files", "*.txt")],
+        )
         if not path:
             return
-        self.current_file = os.path.abspath(path)
+        new_abs = os.path.abspath(path)
+        self.current_file = new_abs
         self.save_file(silent=False)
+
+        if previous_file:
+            prev_norm = os.path.normcase(os.path.abspath(previous_file))
+            for core_id in ("cube1", "cube2"):
+                scratch_norm = os.path.normcase(get_scratch_note_path(core_id, base_dir=self.app_dir))
+                if prev_norm == scratch_norm and prev_norm != os.path.normcase(new_abs):
+                    ensure_scratch_note(core_id=core_id, base_dir=self.app_dir)
 
     def load_file(self, filepath):
         target_cube = getattr(self, "_active_cube", "cube1")
@@ -112,7 +128,7 @@ class FilesMixin:
                     parent=self.root,
                 )
                 return
-        owners[norm_path] = assigned_cube
+        self._lenient_takeover_owner(norm_path, abs_path, assigned_cube, incoming_content=content)
 
         text_exts = {
             ".txt", ".md", ".py", ".pyw", ".js", ".ts", ".jsx", ".tsx",
@@ -327,6 +343,60 @@ class FilesMixin:
         except Exception as exc:
             messagebox.showerror("Restore Error", f"Could not restore opened version:\n{exc}", parent=self.root)
 
+    def _backup_before_takeover(self, filepath, content=None, tag="takeover"):
+        if not filepath:
+            return
+        base = os.path.basename(filepath)
+        scratch_names = {entry["filename"].lower() for entry in SCRATCH_NOTES.values()}
+        if base.lower() in scratch_names:
+            return
+        try:
+            if content is None and os.path.isfile(filepath):
+                with open(filepath, "r", encoding="utf-8", errors="replace") as f:
+                    content = f.read()
+            if content is not None:
+                self._write_backup_text(content, tag=tag)
+        except Exception:
+            pass
+
+    def _lenient_takeover_owner(self, norm_path, filepath, new_cube, incoming_content=None):
+        owners = getattr(self, "_cube_owners", None)
+        if owners is None:
+            owners = {}
+            self._cube_owners = owners
+
+        prev_owner = owners.get(norm_path)
+        if prev_owner and prev_owner != new_cube:
+            # Snapshot disk/buffer before handing ownership over
+            existing_tab_content = None
+            for tab in getattr(self, "doc_tabs", []):
+                t_path = tab.get("path")
+                if t_path and os.path.normcase(os.path.abspath(t_path)) == norm_path:
+                    if (tab.get("cube") or "cube1") == prev_owner:
+                        if tab.get("content", "").split("\n") != tab.get("saved_lines", []):
+                            existing_tab_content = tab.get("content")
+                        tab["cube"] = new_cube
+                        tab["core"] = self._core_for_path(filepath, new_cube)
+
+            self._backup_before_takeover(
+                filepath,
+                content=existing_tab_content if existing_tab_content is not None else incoming_content,
+                tag=f"takeover_{prev_owner}_to_{new_cube}",
+            )
+
+            # Detach from old core slot so both cores don't claim active ownership
+            old_slot = getattr(self, "_cube_slots", {}).get(prev_owner)
+            if isinstance(old_slot, dict):
+                old_tabs = [p for p in old_slot.get("tabs", []) if os.path.normcase(os.path.abspath(p)) != norm_path]
+                old_slot["tabs"] = old_tabs
+                if old_slot.get("active") and os.path.normcase(os.path.abspath(old_slot["active"])) == norm_path:
+                    old_slot["active"] = old_tabs[-1] if old_tabs else None
+
+            self._takeover_pending_backup = norm_path
+
+        owners[norm_path] = new_cube
+        return prev_owner
+
     def save_file(self, silent=False, save_all_tabs=True):
         if not self.current_file:
             path = filedialog.asksaveasfilename(title="Save File", defaultextension=".lua", filetypes=[("Lua Files", "*.lua"), ("Text Files", "*.txt"), ("All Files", "*.*")])
@@ -335,6 +405,10 @@ class FilesMixin:
             self.current_file = os.path.abspath(path)
         try:
             content = self.text.get("1.0", "end-1c")
+            norm_cur = os.path.normcase(os.path.abspath(self.current_file))
+            if getattr(self, "_takeover_pending_backup", None) == norm_cur:
+                self._backup_before_takeover(self.current_file, content=content, tag="pre_takeover_save")
+                self._takeover_pending_backup = None
             os.makedirs(os.path.dirname(self.current_file), exist_ok=True)
             with open(self.current_file, "w", encoding="utf-8", newline="") as f:
                 f.write(content)
