@@ -170,6 +170,9 @@ class UiMixin:
         self.top_hint = tk.Label(self.top_bar, text="", bg=s["bg_panel"], fg=s["muted_fg"], font=s["ui_font"])
         self.top_hint.pack(side=tk.RIGHT, padx=4)
 
+        self.sel_lbl = tk.Label(self.top_bar, text="", bg=s["bg_panel"], fg=s["accent"], font=s["ui_font_bold"])
+        self.sel_lbl.pack(side=tk.RIGHT, padx=(4, 6))
+
         self.search_bar = tk.Frame(self.outer_frame, bg=s["bg_panel"])
         self.search_border = tk.Frame(self.outer_frame, bg=s["border"], height=1)
 
@@ -179,8 +182,7 @@ class UiMixin:
         self.search_var = tk.StringVar()
         self.search_entry = tk.Entry(
             self.search_bar, textvariable=self.search_var, exportselection=False,
-            bg=s["bg_input"], fg=s["text_fg"], insertbackground=s["accent"],
-            selectbackground=s["highlight_bg"], selectforeground=s["highlight_fg"],
+            bg=s["bg_input"], fg=s["text_fg"], insertbackground=s["accent"], insertwidth=3, selectbackground=s["highlight_bg"], selectforeground=s["highlight_fg"],
             relief=tk.FLAT, font=s["ui_font"], width=26,
         )
         self.search_entry.pack(side=tk.LEFT, padx=4, pady=4, ipady=2)
@@ -217,24 +219,6 @@ class UiMixin:
         self.goto_close_btn = tk.Button(self.goto_bar, text="\u2715", command=self.hide_goto, **btn_style)
         self.goto_close_btn.pack(side=tk.RIGHT, padx=6)
 
-        self.bottom_border = tk.Frame(self.outer_frame, bg=s["bg_main"], height=1)
-        self.bottom_border.pack(side=tk.BOTTOM, fill=tk.X)
-
-        self.status_bar = tk.Frame(self.outer_frame, bg=s["bg_panel"], height=24)
-        self.status_bar.pack(side=tk.BOTTOM, fill=tk.X)
-        self.status_bar.pack_propagate(False)
-
-        self.status_icon_lbl = None
-        if self._status_icon:
-            self.status_icon_lbl = tk.Label(self.status_bar, image=self._status_icon, bg=s["bg_panel"])
-            self.status_icon_lbl.pack(side=tk.LEFT, padx=(8, 4))
-
-        self.status_left = tk.Label(self.status_bar, text="AmelieNotepad", bg=s["bg_panel"], fg=s["accent"], font=s["ui_font_bold"])
-        self.status_left.pack(side=tk.LEFT, padx=(2, 8))
-
-        self.status_right = tk.Label(self.status_bar, text="", bg=s["bg_panel"], fg=s["text_fg"], font=s["ui_font"])
-        self.status_right.pack(side=tk.RIGHT, padx=10)
-
         self.editor_container = tk.Frame(self.outer_frame, bg=s["bg_main"])
         self.editor_container.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 
@@ -251,7 +235,7 @@ class UiMixin:
 
         self.text = tk.Text(
             self.bg_canvas, bg=s["bg_main"], fg=s["text_fg"], exportselection=False,
-            insertbackground=s["accent"], insertwidth=2, selectbackground=s["highlight_bg"],
+            insertbackground=s["accent"], insertwidth=4, selectbackground=s["highlight_bg"],
             selectforeground=s["highlight_fg"], font=self.editor_font,
             spacing1=s["line_spacing"], spacing3=s["line_spacing"],
           undo=True, autoseparators=False, maxundo=-1, wrap=tk.NONE, bd=0,

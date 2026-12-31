@@ -41,8 +41,10 @@ class ThemeMixin:
             dwmapi = ctypes.windll.dwmapi
             hwnd = self._get_top_hwnd()
             s = self.skin
+            corner = ctypes.c_int(2)
             border_ref = ctypes.c_uint32(0xFFFFFFFE)
             caption_ref = ctypes.c_uint32(self._hex_to_colorref(s["bg_panel"]))
+            dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(corner), ctypes.sizeof(corner))
             dwmapi.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(border_ref), ctypes.sizeof(border_ref))
             dwmapi.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(caption_ref), ctypes.sizeof(caption_ref))
         except Exception:
@@ -83,8 +85,6 @@ class ThemeMixin:
             self._sync_cube2_row()
         self._refresh_cube_indicator_styles()
         self.top_border.configure(bg=s["bg_main"])
-        self.bottom_border.configure(bg=s["bg_main"])
-        self.status_bar.configure(bg=s["bg_panel"])
         self.editor_container.configure(bg=s["bg_main"])
         self.gutter.configure(bg=s["gutter_bg"])
         self.gutter_divider.configure(bg=s["gutter_divider"])
@@ -108,6 +108,8 @@ class ThemeMixin:
         self._refresh_cube_indicator_styles()
 
         self.top_hint.configure(bg=s["bg_panel"], fg=s["muted_fg"], font=self.ui_font)
+        if hasattr(self, "sel_lbl") and self.sel_lbl.winfo_exists():
+            self.sel_lbl.configure(bg=s["bg_panel"], fg=s["accent"], font=self.ui_font_bold)
         self.floating_bear.configure(bg=s["bg_panel"])
 
         self.search_bar.configure(bg=s["bg_panel"])
@@ -123,9 +125,6 @@ class ThemeMixin:
         self.goto_lbl.configure(bg=s["bg_panel"], fg=s["accent"], font=self.ui_font_bold)
         self.goto_entry.configure(bg=s["bg_input"], fg=s["text_fg"], insertbackground=s["accent"], selectbackground=s["highlight_bg"], selectforeground=s["highlight_fg"], font=self.ui_font)
 
-        if self.status_icon_lbl:
-            self.status_icon_lbl.configure(bg=s["bg_panel"])
-        self.status_left.configure(bg=s["bg_panel"], fg=s["accent"], font=self.ui_font_bold)
         self._update_cursor_status()
         self._update_title()
         self._hide_bear_card()
@@ -134,7 +133,7 @@ class ThemeMixin:
         self.text.configure(
             bg=s["bg_main"], fg=s["text_fg"], font=self.editor_font,
             spacing1=s["line_spacing"], spacing3=s["line_spacing"],
-            insertbackground=s["accent"], selectbackground=s["highlight_bg"], selectforeground=s["highlight_fg"],
+            insertbackground=s["accent"], insertwidth=3, selectbackground=s["highlight_bg"], selectforeground=s["highlight_fg"],
         )
         self._sync_bg_canvas()
 
@@ -155,8 +154,10 @@ class ThemeMixin:
         self.text.tag_configure("marked_line", background=s["marker_row_bg"])
         core_key = self._active_core_key()
         lit_hex, dim_hex = self.CORE_COLORS.get(core_key, (s["highlight_bg"], s["highlight_fg"]))
-        self.text.tag_configure("search_hit", background=s["search_hit_bg"], foreground=s["search_hit_fg"])
-        self.text.tag_configure("search_active", background=lit_hex, foreground=dim_hex)
+        self.text.tag_configure("search_hit", background="#e858c8", foreground="#16071d")
+        self.text.tag_configure("search_active", background="#78c85a", foreground="#0c170b")
+        self.text.tag_raise("search_hit")
+        self.text.tag_raise("search_active")
         self.text.tag_configure("search_mismatch_bright", **UNIVERSAL_SEARCH_MISMATCH["bright_red_violet"])
         self.text.tag_configure("search_mismatch_dim", **UNIVERSAL_SEARCH_MISMATCH["frog_green_dim"])
         self.text.tag_raise("search_mismatch_bright")
@@ -165,12 +166,16 @@ class ThemeMixin:
         target_alpha = s.get("alpha", 0.85) if use_skin_alpha else self.opacity
         self._apply_opacity(target_alpha, save=False)
 
-        if self.search_bar.winfo_ismapped():
-            self.update_search_matches()
         if hasattr(self, "_apply_core_theme_colors"):
             self._apply_core_theme_colors()
         else:
             self._refresh_cube_indicator_styles()
+        self.text.tag_configure("search_hit", background="#7c3aed", foreground="#f5ebff")
+        self.text.tag_configure("search_active", background="#c81d77", foreground="#fff0f8")
+        self.text.tag_raise("search_hit")
+        self.text.tag_raise("search_active")
+        self.text.tag_raise("search_mismatch_bright")
+        self.text.tag_raise("search_mismatch_dim")
         self.root.after_idle(self._redraw_gutter)
         if save:
             self._save_settings()

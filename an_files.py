@@ -36,7 +36,6 @@ class FilesMixin:
     def _update_title(self):
         self.root.title("")
         self.title_lbl.config(text="")
-        self.status_left.config(text="")
 
     def _prune_backups(self, keep=40):
         old_backups = sorted(glob.glob(os.path.join(self.backup_dir, "*.bak")), key=os.path.getmtime)[:-keep]
@@ -261,11 +260,10 @@ class FilesMixin:
                 relief=tk.FLAT,
                 borderwidth=0,
             )
-            self.text.tag_configure("search_hit", background=s["search_hit_bg"], foreground=s["search_hit_fg"])
-            core_key = self._active_core_key()
-            lit_hex, dim_hex = self.CORE_COLORS.get(core_key, (s["search_active_bg"], s["search_active_fg"]))
-            active_bg, active_fg = (s["search_active_bg"], s["search_active_fg"]) if core_key == "cube1" else (lit_hex, dim_hex)
-            self.text.tag_configure("search_active", background=active_bg, foreground=active_fg)
+            self.text.tag_configure("search_hit", background="#e858c8", foreground="#16071d")
+            self.text.tag_configure("search_active", background="#78c85a", foreground="#0c170b")
+            self.text.tag_raise("search_hit")
+            self.text.tag_raise("search_active")
         self.text.tag_configure("marked_line", background=s["marker_row_bg"])
         if (
             not getattr(self, "multi_file_mode", False)

@@ -327,27 +327,30 @@ class EditingMixin:
         return f"Sel: {min(char_count, 99)}"
 
     def _update_cursor_status(self):
+        sel_lbl = getattr(self, "sel_lbl", None)
+        if sel_lbl is None:
+            return
         try:
+            if not sel_lbl.winfo_exists():
+                return
             label = self._selection_counts_text()
             if label == getattr(self, "_last_status_right_label", None):
                 return
             self._last_status_right_label = label
             s = self.skin
-            fg = s["accent"] if label else s["text_fg"]
             if label:
-                if not self.status_right.winfo_ismapped():
-                    self.status_right.pack(side=tk.RIGHT, padx=10)
-                self.status_right.config(
+                if not sel_lbl.winfo_ismapped():
+                    sel_lbl.pack(side=tk.RIGHT, padx=(4, 6))
+                sel_lbl.config(
                     text=label,
-                    fg=fg,
+                    fg=s["accent"],
                     bg=s["bg_panel"],
                     bd=0,
                     highlightthickness=0,
                     relief=tk.FLAT,
                 )
-            else:
-                if self.status_right.winfo_ismapped():
-                    self.status_right.pack_forget()
+            elif sel_lbl.winfo_ismapped():
+                sel_lbl.pack_forget()
         except Exception:
             pass
 

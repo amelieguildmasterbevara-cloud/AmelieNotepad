@@ -161,12 +161,9 @@ class WindowMixin:
             try:
                 dwmapi = ctypes.windll.dwmapi
                 DWMWA_WINDOW_CORNER_PREFERENCE = 33
-                DWMWCP_DONOTROUND = 1
-                DWMWA_BORDER_COLOR = 34
-                DWMWA_CAPTION_COLOR = 35
-                DWMWA_COLOR_NONE = 0xFFFFFFFE
+                DWMWCP_ROUND = 2
 
-                corner = ctypes.c_int(DWMWCP_DONOTROUND)
+                corner = ctypes.c_int(DWMWCP_ROUND)
                 dwmapi.DwmSetWindowAttribute(
                     hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ctypes.byref(corner), ctypes.sizeof(corner)
                 )
