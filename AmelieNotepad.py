@@ -1,6 +1,11 @@
 import os
+import subprocess
 import sys
 import tkinter as tk
+try:
+    import PIL.JpegImagePlugin  # noqa: F401
+except Exception:
+    pass
 from an_skins import DEFAULT_SKIN, SKINS
 from an_common import forward_to_existing_instance, get_app_dir, get_resource_dir
 from an_settings import SettingsMixin
@@ -186,8 +191,6 @@ class AmelieNotepad(
         # Shell mode removed
         self._apply_topmost(self.always_on_top, save=False)
         self._bind_events()
-        self._start_ipc_server()
-        self._start_tray_icon()
         self._schedule_topmost_guard()
 
         if initial_file and os.path.isfile(initial_file):
@@ -232,6 +235,9 @@ class AmelieNotepad(
         self._refresh_scroll_88_style()
         self._sync_multifile_visibility()
         self._circuit_pulse_on = True
+        self._startup_complete = True
+        self.root.after(150, self._start_ipc_server)
+        self.root.after(250, self._start_tray_icon)
 
     CUBE_FACE_ORDER = ("FRONT", "RIGHT", "BACK", "LEFT", "TOP", "BOTTOM")
 
@@ -270,9 +276,32 @@ def main():
     target_file = os.path.abspath(args[0]) if len(args) > 0 and os.path.isfile(args[0]) else None
     if not fresh and forward_to_existing_instance(target_file):
         return
+    import faulthandler
+    fault_file = None
+    try:
+        fault_file = open(os.path.join(get_app_dir(), "fault.log"), "a", buffering=1, encoding="utf-8")
+        faulthandler.enable(file=fault_file, all_threads=True)
+    except Exception:
+        pass
     root = tk.Tk()
+    def _on_tk_callback_error(exc, val, tb):
+        try:
+            import traceback
+            log_p = os.path.join(get_app_dir(), "tk_callback_err.log")
+            with open(log_p, "a", encoding="utf-8") as f:
+                f.write("".join(traceback.format_exception(exc, val, tb)) + "\n")
+        except Exception:
+            pass
+    root.report_callback_exception = _on_tk_callback_error
     AmelieNotepad(root, initial_file=target_file)
-    root.mainloop()
+    try:
+        root.mainloop()
+    finally:
+        if fault_file is not None:
+            try:
+                fault_file.close()
+            except Exception:
+                pass
 
 
 if __name__ == "__main__":

@@ -122,11 +122,21 @@ class FilesMixin:
                 for t in getattr(self, "doc_tabs", [])
             )
             if not already_in_c2 and self._cube2_file_count() >= len(self.CUBE_FACE_ORDER):
-                messagebox.showinfo(
-                    "C2 Limit Reached",
-                    "Cube 2 is limited to 6 files (one per 3D cube side). Clear a cube side to add another.",
-                    parent=self.root,
-                )
+                if not getattr(self, "_limit_notice_pending", False):
+                    self._limit_notice_pending = True
+
+                    def _show_c2_limit():
+                        self._limit_notice_pending = False
+                        try:
+                            messagebox.showinfo(
+                                "C2 Limit Reached",
+                                "Cube 2 is limited to 6 files (one per 3D cube side). Clear a cube side to add another.",
+                                parent=self.root,
+                            )
+                        except Exception:
+                            pass
+
+                    self.root.after_idle(_show_c2_limit)
                 return
         elif assigned_cube == "cube1":
             already_in_c1 = any(
@@ -136,11 +146,21 @@ class FilesMixin:
                 for t in getattr(self, "doc_tabs", [])
             )
             if not already_in_c1 and self._cube1_file_count() >= 4:
-                messagebox.showinfo(
-                    "C1 Limit Reached",
-                    "Cube 1 is limited to 4 files. Close a C1 tab or switch to C2 to open another.",
-                    parent=self.root,
-                )
+                if not getattr(self, "_limit_notice_pending", False):
+                    self._limit_notice_pending = True
+
+                    def _show_c1_limit():
+                        self._limit_notice_pending = False
+                        try:
+                            messagebox.showinfo(
+                                "C1 Limit Reached",
+                                "Cube 1 is limited to 4 files. Close a C1 tab or switch to C2 to open another.",
+                                parent=self.root,
+                            )
+                        except Exception:
+                            pass
+
+                    self.root.after_idle(_show_c1_limit)
                 return
         self._lenient_takeover_owner(norm_path, abs_path, assigned_cube, incoming_content=content)
 
@@ -211,7 +231,12 @@ class FilesMixin:
             if saved_prot and self.doc_tabs[self.active_tab_idx].get("path") == self.current_file:
                 self._apply_protected_range(*saved_prot)
         total_lines = int(self.text.index("end-1c").split(".")[0])
-        self._sync_gutter_width(total_lines, allow_shrink=True, force=True)
+        if getattr(self, "_startup_complete", False):
+            self._sync_gutter_width(total_lines, allow_shrink=True, force=True)
+        else:
+            self.root.after_idle(
+                lambda n=total_lines: self._sync_gutter_width(n, allow_shrink=True, force=True)
+            )
         self._redraw_gutter()
         self._update_cursor_status()
         if True:

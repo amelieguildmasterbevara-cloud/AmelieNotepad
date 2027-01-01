@@ -98,9 +98,13 @@ class TabsMixin:
             for w in list(primary_bar.winfo_children()):
                 w.destroy()
 
-        self.tab_bar.update_idletasks()
-        if has_primary:
-            primary_bar.update_idletasks()
+        if getattr(self, "_startup_complete", False):
+            try:
+                self.tab_bar.update_idletasks()
+                if has_primary:
+                    primary_bar.update_idletasks()
+            except Exception:
+                pass
 
         bar_w = self.tab_bar.winfo_width()
         if bar_w <= 1:
@@ -234,9 +238,14 @@ class TabsMixin:
                 p_avail = max(120, bar_w - 220)
             p_used = 0
             still_remaining = []
+            startup_done = bool(getattr(self, "_startup_complete", False))
             for i, tab, is_cur in remaining_tabs:
                 btn = _make_tab_btn(primary_bar, i, tab, is_cur)
-                btn.update_idletasks()
+                if startup_done:
+                    try:
+                        btn.update_idletasks()
+                    except Exception:
+                        pass
                 need_w = btn.winfo_reqwidth() + 6
                 if p_used + need_w <= p_avail or p_used == 0:
                     btn.pack(side=tk.LEFT, padx=(2, 2), pady=3)
@@ -249,7 +258,11 @@ class TabsMixin:
         used_w = 0
         for i, tab, is_cur in remaining_tabs:
             btn = _make_tab_btn(self.tab_bar, i, tab, is_cur)
-            btn.update_idletasks()
+            if startup_done:
+                try:
+                    btn.update_idletasks()
+                except Exception:
+                    pass
             need_w = btn.winfo_reqwidth() + 6
             if used_w + need_w <= avail_w or used_w == 0:
                 btn.pack(side=tk.LEFT, padx=(4, 2), pady=3)

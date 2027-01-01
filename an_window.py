@@ -265,31 +265,44 @@ class WindowMixin:
                 prev = self._prev_wndproc
                 if not prev:
                     return 0
-                WM_NCPAINT = 0x0085
-                if msg == WM_NCACTIVATE:
-                    return 1
-                if msg == WM_NCPAINT:
-                    return 0
-                if msg == WM_NCCALCSIZE:
-                    return 0 if wparam else CallWindowProc(prev, h, msg, wparam, lparam)
-                if msg == WM_NCHITTEST and self.root.state() != "iconic":
-                    hit = _hit_test_border(h, lparam)
-                    if hit is not None:
-                        return hit
-                if msg == WM_SETCURSOR and self.root.state() != "iconic":
-                    hit_code = int(ctypes.c_long(lparam).value) & 0xFFFF
-                    cur = cursor_map.get(hit_code)
-                    if cur and hit_code in (HTTOPLEFT, HTTOPRIGHT, HTBOTTOMLEFT, HTBOTTOMRIGHT):
-                        user32.SetCursor(cur)
+                try:
+                    WM_NCPAINT = 0x0085
+                    WM_ENTERIDLE = 0x0121
+                    if msg == WM_ENTERIDLE:
+                        return CallWindowProc(prev, h, msg, wparam, lparam)
+                    if msg == WM_NCACTIVATE:
                         return 1
-                return CallWindowProc(prev, h, msg, wparam, lparam)
+                    if msg == WM_NCPAINT:
+                        return 0
+                    if msg == WM_NCCALCSIZE:
+                        return 0 if wparam else CallWindowProc(prev, h, msg, wparam, lparam)
 
-            self._wndproc_ref = WNDPROC(_borderless_wndproc)
-            prev_proc = SetWindowLongPtr(hwnd, GWL_WNDPROC, self._wndproc_ref)
-            if prev_proc:
-                self._prev_wndproc = prev_proc
-            else:
-                self._wndproc_ref = None
+                    is_iconic = False
+                    try:
+                        is_iconic = self.root.state() == "iconic"
+                    except Exception:
+                        is_iconic = False
+
+                    if msg == WM_NCHITTEST and not is_iconic:
+                        hit = _hit_test_border(h, lparam)
+                        if hit is not None:
+                            return hit
+                    if msg == WM_SETCURSOR and not is_iconic:
+                        hit_code = int(ctypes.c_long(lparam).value) & 0xFFFF
+                        cur = cursor_map.get(hit_code)
+                        if cur and hit_code in (HTTOPLEFT, HTTOPRIGHT, HTBOTTOMLEFT, HTBOTTOMRIGHT):
+                            user32.SetCursor(cur)
+                            return 1
+                    return CallWindowProc(prev, h, msg, wparam, lparam)
+                except BaseException:
+                    try:
+                        return CallWindowProc(prev, h, msg, wparam, lparam)
+                    except BaseException:
+                        return 0
+
+            # Temporarily bypass WndProc subclassing to isolate 0xc0000409 / PyEval_RestoreThread
+            prev_proc = 0
+            self._wndproc_ref = None
             SWP_FRAMECHANGED = 0x0020
             SWP_NOMOVE = 0x0002
             SWP_NOSIZE = 0x0001

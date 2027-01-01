@@ -54,7 +54,10 @@ class SystemMixin:
             ):
                 if os.path.isfile(p):
                     try:
-                        return Image.open(p).convert("RGBA")
+                        with Image.open(p) as im:
+                            img = im.convert("RGBA").copy()
+                        img.thumbnail((64, 64))
+                        return img
                     except Exception:
                         pass
             return Image.new("RGBA", (64, 64), (192, 77, 255, 255))
