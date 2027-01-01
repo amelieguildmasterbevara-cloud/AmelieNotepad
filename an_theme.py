@@ -103,9 +103,16 @@ class ThemeMixin:
 
         self.skin_btn.configure(text="Skins")
         self.bear_toggle_btn.configure(text="Bear: ON" if self.bear_toggle_on else "Bear: OFF")
+        for frame_name in ("bear_stack", "pin_stack"):
+            frame = getattr(self, frame_name, None)
+            if frame is not None and frame.winfo_exists():
+                frame.configure(bg=s["bg_panel"])
         self._refresh_pin_button_style()
         self._refresh_lock_button_style()
         self._refresh_cube_indicator_styles()
+        self._refresh_gutter_9k_style()
+        if hasattr(self, "_refresh_scroll_88_style"):
+            self._refresh_scroll_88_style()
 
         self.top_hint.configure(bg=s["bg_panel"], fg=s["muted_fg"], font=self.ui_font)
         if hasattr(self, "sel_lbl") and self.sel_lbl.winfo_exists():
@@ -179,6 +186,20 @@ class ThemeMixin:
         self.root.after_idle(self._redraw_gutter)
         if save:
             self._save_settings()
+    def _refresh_gutter_9k_style(self):
+        btn = getattr(self, "gutter_9k_btn", None)
+        if btn is None or not btn.winfo_exists():
+            return
+        s = self.skin
+        active = bool(getattr(self, "gutter_compact_over_9k", False))
+        btn.configure(
+            text=">9k",
+            fg=s["accent"] if active else s["muted_fg"],
+            bg=s["bg_input"] if active else s["bg_panel"],
+            activebackground=s["bg_input"],
+            activeforeground=s["accent"],
+            font=self.ui_font,
+        )
 
     def _build_skin_menu(self):
         menu = tk.Menu(self.root, tearoff=0)

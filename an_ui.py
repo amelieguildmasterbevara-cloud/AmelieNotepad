@@ -192,7 +192,9 @@ class UiMixin:
         self.pin_btn = tk.Button(self.pin_stack, text="Pin: ON", command=self.toggle_topmost, **btn_style)
         self.pin_btn.pack(side=tk.TOP)
 
-        self.scrollbars_88_enabled = False
+        self.scrollbars_88_enabled = bool(
+            getattr(self, "settings", {}).get("scrollbars_88_enabled", False)
+        )
         self.scroll_88_btn = tk.Button(
             self.pin_stack,
             text="/ 88",
@@ -332,6 +334,8 @@ class UiMixin:
 
         if hasattr(self, "_apply_gutter_over_9k_state"):
             self.root.after_idle(self._apply_gutter_over_9k_state)
+        if self.scrollbars_88_enabled:
+            self.root.after_idle(self._apply_saved_scrollbars_88)
 
     def _apply_scrollbar_skin_88(self):
         ttk = getattr(self, "_ttk", None)
@@ -392,6 +396,19 @@ class UiMixin:
             highlightcolor=s["accent"] if active else s["border"],
         )
         self._apply_scrollbar_skin_88()
+    def _apply_saved_scrollbars_88(self):
+        self._apply_scrollbar_skin_88()
+        v_scroll = getattr(self, "v_scroll", None)
+        h_scroll = getattr(self, "h_scroll", None)
+        if v_scroll is not None and v_scroll.winfo_exists():
+            v_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        if h_scroll is not None and h_scroll.winfo_exists():
+            h_scroll.pack(side=tk.BOTTOM, fill=tk.X, before=self.gutter)
+        self.text.configure(
+            yscrollcommand=self._on_text_yscroll_88,
+            xscrollcommand=h_scroll.set if h_scroll else "",
+        )
+        self._refresh_scroll_88_style()
 
     def toggle_scrollbars_88(self):
         self.scrollbars_88_enabled = not bool(getattr(self, "scrollbars_88_enabled", False))
@@ -417,5 +434,9 @@ class UiMixin:
             self.text.configure(yscrollcommand=self._on_text_yscroll, xscrollcommand="")
 
         self._refresh_scroll_88_style()
+        if hasattr(self, "settings") and isinstance(self.settings, dict):
+            self.settings["scrollbars_88_enabled"] = bool(self.scrollbars_88_enabled)
+        if hasattr(self, "_save_settings"):
+            self._save_settings()
         if hasattr(self, "_schedule_gutter_redraw"):
             self._schedule_gutter_redraw()
