@@ -231,25 +231,95 @@ class MarkersMixin:
             self._clear_protected_highlight()
         self._redraw_gutter()
 
+    def _measure_gutter_text_width(self, sample):
+        font_obj = getattr(self, "_gutter_font_obj", None)
+        if font_obj is None or getattr(self, "_gutter_font_cache_key", None) != repr(self.gutter_font):
+            try:
+                import tkinter.font as tkfont
+                font_obj = tkfont.Font(font=self.gutter_font)
+                self._gutter_font_obj = font_obj
+                self._gutter_font_cache_key = repr(self.gutter_font)
+            except Exception:
+                font_obj = None
+        if font_obj is not None:
+            return int(font_obj.measure(sample))
+        size = self.gutter_font[1] if isinstance(self.gutter_font, (tuple, list)) and len(self.gutter_font) > 1 else 9
+        return len(sample) * max(7, int(size))
+
+    def _sync_gutter_width(self, total_lines, allow_shrink=True, force=False):
+        total_lines = max(1, int(total_lines))
+        compact = getattr(self, "gutter_compact_over_9k", False)
+        if compact and total_lines > 9000:
+            sample = ">9k"
+        else:
+            digits = max(2, len(str(total_lines)))
+            sample = "9" * digits
+        text_w = self._measure_gutter_text_width(sample)
+        needed = max(26, text_w + 10)
+        try:
+            current = int(float(self.gutter.cget("width")))
+        except Exception:
+            current = int(self.gutter.winfo_reqwidth() or 26)
+        if force or needed > current or (allow_shrink and needed != current):
+            self.gutter.configure(width=needed)
+            if self.gutter.winfo_manager():
+                self.gutter.update_idletasks()
+            return needed
+        return current
+
+    def _apply_gutter_over_9k_state(self):
+        hide = bool(getattr(self, "gutter_compact_over_9k", False))
+        if hide:
+            if getattr(self, "gutter", None) and self.gutter.winfo_manager():
+                self.gutter.pack_forget()
+            if getattr(self, "gutter_divider", None) and self.gutter_divider.winfo_manager():
+                self.gutter_divider.pack_forget()
+        else:
+            if getattr(self, "gutter", None) and not self.gutter.winfo_manager():
+                self.gutter.pack(side="left", fill="y", before=self.bg_canvas)
+            if getattr(self, "gutter_divider", None) and not self.gutter_divider.winfo_manager():
+                self.gutter_divider.pack(side="left", fill="y", before=self.bg_canvas)
+            total_lines = int(self.text.index("end-1c").split(".")[0])
+            self._sync_gutter_width(total_lines, allow_shrink=True, force=True)
+            self._redraw_gutter()
+        if hasattr(self, "gutter_9k_btn"):
+            s = getattr(self, "skin", {})
+            self.gutter_9k_btn.config(
+                text=">9k",
+                fg=s.get("accent", "#ffaa00") if hide else s.get("muted_fg", "#888888"),
+                bg=s.get("bg_input", s.get("bg_panel", "#222222")) if hide else s.get("bg_panel", "#222222"),
+            )
+
+    def toggle_gutter_over_9k(self):
+        self.gutter_compact_over_9k = not bool(getattr(self, "gutter_compact_over_9k", False))
+        if hasattr(self, "settings") and isinstance(self.settings, dict):
+            self.settings["gutter_compact_over_9k"] = self.gutter_compact_over_9k
+            if hasattr(self, "_save_settings"):
+                self._save_settings()
+        self._apply_gutter_over_9k_state()
+
     def _redraw_gutter(self):
         s = self.skin
         self.gutter.delete("all")
         total_lines = int(self.text.index("end-1c").split(".")[0])
+        gutter_w = self._sync_gutter_width(total_lines, allow_shrink=True)
         first_visible = int(self.text.index("@0,0").split(".")[0])
         last_visible = int(self.text.index(f"@0,{self.text.winfo_height()}").split(".")[0])
-        saved_len = len(self.saved_lines)
+        compact = getattr(self, "gutter_compact_over_9k", False)
         for line_num in range(first_visible, min(last_visible + 1, total_lines + 1)):
             dline = self.text.dlineinfo(f"{line_num}.0")
             if dline is None:
                 continue
             y, h = dline[1], dline[3]
-            idx = line_num - 1
-            if idx >= saved_len or self.text.get(f"{line_num}.0", f"{line_num}.end") != self.saved_lines[idx]:
-                self.gutter.create_rectangle(0, y + 1, 3, y + h - 1, fill=s["accent"], outline="")
             is_marked = line_num in self.marked_lines
-            if is_marked:
-                self.gutter.create_rectangle(6, y + 2, 10, y + h - 2, fill=s["accent"], outline="")
-                self.gutter.create_oval(14, y + h // 2 - 3, 20, y + h // 2 + 3, fill=s["accent"], outline="")
-            self.gutter.create_text(58, y + h // 2, text=str(line_num), anchor="e", fill=s["accent"] if is_marked else s["muted_fg"], font=self.gutter_font)
+            label = ">9k" if (compact and line_num > 9000) else str(line_num)
+            self.gutter.create_text(
+                gutter_w - 5,
+                y + h // 2,
+                text=label,
+                anchor="e",
+                fill=s["accent"] if is_marked else s["muted_fg"],
+                font=self.gutter_font,
+            )
         self._refresh_marker_tags()
         self._draw_bear_breadcrumb()

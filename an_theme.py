@@ -11,7 +11,7 @@ class ThemeMixin:
         except Exception:
             pass
         if hasattr(self, "opacity_btn"):
-            self.opacity_btn.configure(text=f"See-Through: {int(round(self.opacity * 100))}%")
+            self.opacity_btn.configure(text=f"{int(round(self.opacity * 100))}%")
         if save:
             self._save_settings()
 
@@ -101,7 +101,7 @@ class ThemeMixin:
         ]:
             b.configure(**btn_cfg)
 
-        self.skin_btn.configure(text=f"Skin: {s['label']}")
+        self.skin_btn.configure(text="Skins")
         self.bear_toggle_btn.configure(text="Bear: ON" if self.bear_toggle_on else "Bear: OFF")
         self._refresh_pin_button_style()
         self._refresh_lock_button_style()

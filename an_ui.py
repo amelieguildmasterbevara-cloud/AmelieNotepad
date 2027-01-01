@@ -79,7 +79,7 @@ class UiMixin:
         }
         self.skin_btn = tk.Button(
             self.title_bar,
-            text=f"Skin: {s['label']}",
+            text="Skins",
             command=self._show_skin_menu,
             **top_action_style,
         )
@@ -95,7 +95,7 @@ class UiMixin:
 
         self.opacity_btn = tk.Button(
             self.title_bar,
-            text=f"See-Through: {int(round(self.opacity * 100))}%",
+            text=f"{int(round(self.opacity * 100))}%",
             command=self.cycle_opacity,
             **top_action_style,
         )
@@ -156,16 +156,58 @@ class UiMixin:
         self.primary_taskbar = tk.Frame(self.top_bar, bg=s["bg_panel"])
         self.primary_taskbar.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(6, 4))
 
+        self.gutter_compact_over_9k = bool(
+            getattr(self, "settings", {}).get("gutter_compact_over_9k", False)
+        )
+        self.bear_stack = tk.Frame(self.top_bar, bg=s["bg_panel"])
+        self.bear_stack.pack(side=tk.RIGHT, padx=(2, 6))
+
         self.bear_toggle_btn = tk.Button(
-            self.top_bar,
+            self.bear_stack,
             text="Bear: ON" if self.bear_toggle_on else "Bear: OFF",
             command=self._toggle_bear_in_editor,
             **btn_style,
         )
-        self.bear_toggle_btn.pack(side=tk.RIGHT, padx=(2, 6))
+        self.bear_toggle_btn.pack(side=tk.TOP)
 
-        self.pin_btn = tk.Button(self.top_bar, text="Pin: ON", command=self.toggle_topmost, **btn_style)
-        self.pin_btn.pack(side=tk.RIGHT, padx=2)
+        self.gutter_9k_btn = tk.Button(
+            self.bear_stack,
+            text=">9k",
+            command=self.toggle_gutter_over_9k,
+            bg=s["bg_panel"],
+            fg=s["muted_fg"],
+            activebackground=s["bg_input"],
+            activeforeground=s["accent"],
+            bd=0,
+            padx=6,
+            pady=0,
+            font=s["ui_font"],
+            cursor="hand2",
+        )
+        self.gutter_9k_btn.pack(side=tk.TOP)
+
+        self.pin_stack = tk.Frame(self.top_bar, bg=s["bg_panel"])
+        self.pin_stack.pack(side=tk.RIGHT, padx=2)
+
+        self.pin_btn = tk.Button(self.pin_stack, text="Pin: ON", command=self.toggle_topmost, **btn_style)
+        self.pin_btn.pack(side=tk.TOP)
+
+        self.scrollbars_88_enabled = False
+        self.scroll_88_btn = tk.Button(
+            self.pin_stack,
+            text="/ 88",
+            command=self.toggle_scrollbars_88,
+            bg=s["bg_panel"],
+            fg=s["muted_fg"],
+            activebackground=s["bg_input"],
+            activeforeground=s["accent"],
+            bd=0,
+            padx=6,
+            pady=0,
+            font=s["ui_font"],
+            cursor="hand2",
+        )
+        self.scroll_88_btn.pack(side=tk.TOP)
 
         self.top_hint = tk.Label(self.top_bar, text="", bg=s["bg_panel"], fg=s["muted_fg"], font=s["ui_font"])
         self.top_hint.pack(side=tk.RIGHT, padx=4)
@@ -222,7 +264,7 @@ class UiMixin:
         self.editor_container = tk.Frame(self.outer_frame, bg=s["bg_main"])
         self.editor_container.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 
-        self.gutter = tk.Canvas(self.editor_container, width=66, bg=s["gutter_bg"], highlightthickness=0, bd=0)
+        self.gutter = tk.Canvas(self.editor_container, width=26, bg=s["gutter_bg"], highlightthickness=0, bd=0)
         self.gutter.pack(side=tk.LEFT, fill=tk.Y)
 
         self.gutter_divider = tk.Frame(self.editor_container, bg=s["gutter_divider"], width=1)
@@ -245,6 +287,28 @@ class UiMixin:
         self._text_win_id = self.bg_canvas.create_window(0, 0, window=self.text, anchor="nw")
         self.bg_canvas.bind("<Configure>", self._sync_bg_canvas)
 
+        self._scroll_style_name = "Amelie.Vertical.TScrollbar"
+        self._hscroll_style_name = "Amelie.Horizontal.TScrollbar"
+        try:
+            from tkinter import ttk
+            self._ttk = ttk
+            self.v_scroll = ttk.Scrollbar(
+                self.editor_container,
+                orient=tk.VERTICAL,
+                command=self.text.yview,
+                style=self._scroll_style_name,
+            )
+            self.h_scroll = ttk.Scrollbar(
+                self.editor_container,
+                orient=tk.HORIZONTAL,
+                command=self.text.xview,
+                style=self._hscroll_style_name,
+            )
+        except Exception:
+            self._ttk = None
+            self.v_scroll = tk.Scrollbar(self.editor_container, orient=tk.VERTICAL, command=self.text.yview)
+            self.h_scroll = tk.Scrollbar(self.editor_container, orient=tk.HORIZONTAL, command=self.text.xview)
+
         if self._bear_btn_icon:
             self.floating_bear = tk.Label(self.editor_container, image=self._bear_btn_icon, bg=s["bg_panel"], bd=1, relief=tk.SOLID, cursor="hand2")
         else:
@@ -265,3 +329,93 @@ class UiMixin:
             widget.bind("<ButtonPress-1>", self._start_window_drag)
             widget.bind("<B1-Motion>", self._on_window_drag)
             widget.bind("<ButtonRelease-1>", self._stop_window_drag)
+
+        if hasattr(self, "_apply_gutter_over_9k_state"):
+            self.root.after_idle(self._apply_gutter_over_9k_state)
+
+    def _apply_scrollbar_skin_88(self):
+        ttk = getattr(self, "_ttk", None)
+        if ttk is None:
+            return
+        s = self.skin
+        trough = s.get("gutter_bg", s.get("bg_panel", "#1a1426"))
+        thumb = s.get("border", s.get("accent", "#6d4aff"))
+        thumb_active = s.get("accent", thumb)
+        style = ttk.Style(self.root)
+        try:
+            style.theme_use("clam")
+        except Exception:
+            pass
+        for name, layout_orient in (
+            (getattr(self, "_scroll_style_name", "Amelie.Vertical.TScrollbar"), "v"),
+            (getattr(self, "_hscroll_style_name", "Amelie.Horizontal.TScrollbar"), "h"),
+        ):
+            style.configure(
+                name,
+                troughcolor=trough,
+                background=thumb,
+                darkcolor=trough,
+                lightcolor=trough,
+                bordercolor=trough,
+                arrowcolor=s.get("muted_fg", thumb_active),
+                relief="flat",
+            )
+            style.map(
+                name,
+                background=[("active", thumb_active), ("pressed", thumb_active)],
+            )
+
+    def _on_text_yscroll_88(self, first, last):
+        v_scroll = getattr(self, "v_scroll", None)
+        if v_scroll is not None and v_scroll.winfo_exists() and v_scroll.winfo_manager():
+            try:
+                v_scroll.set(first, last)
+            except Exception:
+                pass
+        if hasattr(self, "_on_text_yscroll"):
+            self._on_text_yscroll(first, last)
+
+    def _refresh_scroll_88_style(self):
+        btn = getattr(self, "scroll_88_btn", None)
+        if btn is None or not btn.winfo_exists():
+            return
+        s = self.skin
+        active = bool(getattr(self, "scrollbars_88_enabled", False))
+        btn.config(
+            text="/ 88",
+            fg=s["accent"] if active else s["muted_fg"],
+            bg=s["bg_input"] if active else s["bg_panel"],
+            activebackground=s["bg_input"],
+            activeforeground=s["accent"],
+            highlightthickness=1 if active else 0,
+            highlightbackground=s["accent"] if active else s["border"],
+            highlightcolor=s["accent"] if active else s["border"],
+        )
+        self._apply_scrollbar_skin_88()
+
+    def toggle_scrollbars_88(self):
+        self.scrollbars_88_enabled = not bool(getattr(self, "scrollbars_88_enabled", False))
+        active = self.scrollbars_88_enabled
+        v_scroll = getattr(self, "v_scroll", None)
+        h_scroll = getattr(self, "h_scroll", None)
+
+        if active:
+            self._apply_scrollbar_skin_88()
+            if v_scroll is not None and v_scroll.winfo_exists():
+                v_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+            if h_scroll is not None and h_scroll.winfo_exists():
+                h_scroll.pack(side=tk.BOTTOM, fill=tk.X, before=self.gutter)
+            self.text.configure(
+                yscrollcommand=self._on_text_yscroll_88,
+                xscrollcommand=h_scroll.set if h_scroll else "",
+            )
+        else:
+            if v_scroll is not None and v_scroll.winfo_exists():
+                v_scroll.pack_forget()
+            if h_scroll is not None and h_scroll.winfo_exists():
+                h_scroll.pack_forget()
+            self.text.configure(yscrollcommand=self._on_text_yscroll, xscrollcommand="")
+
+        self._refresh_scroll_88_style()
+        if hasattr(self, "_schedule_gutter_redraw"):
+            self._schedule_gutter_redraw()

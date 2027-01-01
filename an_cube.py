@@ -277,6 +277,24 @@ class CubeMixin:
                 if owners.get(norm, "cube2") == "cube2":
                     paths.add(norm)
         return len(paths)
+    def _cube1_file_count(self):
+        owners = getattr(self, "_cube_owners", {}) or {}
+        paths = set()
+        for tab in getattr(self, "doc_tabs", []):
+            p = tab.get("path")
+            if not p:
+                continue
+            norm = os.path.normcase(os.path.abspath(p))
+            cube = tab.get("cube") or owners.get(norm) or "cube1"
+            if cube == "cube1":
+                paths.add(norm)
+        slot_tabs = (self._cube_slots.get("cube1") or {}).get("tabs") or []
+        for p in slot_tabs:
+            if p:
+                norm = os.path.normcase(os.path.abspath(p))
+                if owners.get(norm, "cube1") == "cube1":
+                    paths.add(norm)
+        return len(paths)
 
     def _sync_cube2_file_to_3d(self, filepath):
         if not filepath:

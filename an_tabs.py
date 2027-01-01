@@ -111,7 +111,7 @@ class TabsMixin:
             tab_path = tab.get("path")
             tab_norm = os.path.normcase(os.path.abspath(tab_path)) if tab_path else ""
             raw_label = os.path.basename(tab_path) if tab_path else "Untitled"
-            label = self._shorten_filename(raw_label, max_len=12)
+            label = self._shorten_filename(raw_label, max_len=13)
             death = SKINS["death_veil"]
             tab_cube = owners.get(tab_norm) or tab.get("cube") or active_cube
             if tab_norm:
@@ -145,14 +145,31 @@ class TabsMixin:
                 is_active_core_tab = (bool(is_current) and (tab_cube == active_cube)) or is_readme_pair
             else:
                 is_active_core_tab = tab_cube == active_cube
+            def _hex_dist(a, b):
+                a = (a or "").lstrip("#")
+                b = (b or "").lstrip("#")
+                if len(a) != 6 or len(b) != 6:
+                    return 999
+                return (
+                    abs(int(a[0:2], 16) - int(b[0:2], 16))
+                    + abs(int(a[2:4], 16) - int(b[2:4], 16))
+                    + abs(int(a[4:6], 16) - int(b[4:6], 16))
+                )
+
             palette = self._get_theme_tab_palette()
+            skin_accent = s.get("accent") or palette.get("active_border") or s.get("gutter_divider")
+            if _hex_dist(skin_accent, palette["active_bg"]) < 140:
+                active_outline = self._blend_hex(palette["active_fg"], palette["active_bg"], 0.65)
+            else:
+                active_outline = self._blend_hex(skin_accent, palette["active_bg"], 0.85)
+
             if is_active_core_tab:
                 btn_bg = palette["active_bg"]
                 btn_fg = palette["active_fg"]
-                border_col = palette["active_border"]
+                border_col = active_outline if is_current else palette["active_border"]
                 relief_mode = tk.SOLID
                 bd_px = 2
-                hi_px = 2
+                hi_px = 2 if is_current else 1
             else:
                 btn_bg = palette["dim_bg"]
                 btn_fg = palette["dim_fg"]
@@ -161,8 +178,18 @@ class TabsMixin:
                 bd_px = 1
                 hi_px = 0
 
-            btn = tk.Button(
+            show_ring = bool(is_current or is_flashing)
+            ring_bg = active_outline if show_ring else parent.cget("bg")
+
+            btn_holder = tk.Frame(
                 parent,
+                bg=ring_bg,
+                padx=2 if show_ring else 0,
+                pady=2 if show_ring else 0,
+            )
+
+            btn = tk.Button(
+                btn_holder,
                 text=label,
                 command=(lambda idx=i: self._switch_to_tab(idx)) if i >= 0 else (lambda p=tab_path: self.load_file(p) if p else None),
                 bg=btn_bg,
@@ -173,16 +200,18 @@ class TabsMixin:
                 relief=tk.SOLID if is_flashing else relief_mode,
                 highlightthickness=hi_px,
                 highlightbackground=border_col,
+                highlightcolor=border_col,
                 padx=5,
                 pady=1,
                 font=self.ui_font_bold if is_current else self.ui_font,
                 cursor="hand2",
             )
+            btn.pack(fill=tk.BOTH, expand=True)
             if len(self.doc_tabs) > 1:
                 btn.bind("<Button-3>", lambda e, idx=i: (self._close_tab_at(idx), "break")[1])
             else:
                 btn.bind("<Button-3>", lambda e: "break")
-            return btn
+            return btn_holder
 
         current_norm = os.path.normcase(os.path.abspath(self.current_file)) if self.current_file else ""
         remaining_tabs = [
@@ -316,6 +345,8 @@ class TabsMixin:
         if hasattr(self, "_apply_core_theme_colors"):
             self._apply_core_theme_colors()
         self._update_title()
+        total_lines = int(self.text.index("end-1c").split(".")[0])
+        self._sync_gutter_width(total_lines, allow_shrink=True, force=True)
         self._redraw_gutter()
         self._update_cursor_status()
         self._tab_highlight_on = True
@@ -439,6 +470,8 @@ class TabsMixin:
                 }
             self._sync_multifile_visibility()
             self._update_title()
+            total_lines = int(self.text.index("end-1c").split(".")[0])
+            self._sync_gutter_width(total_lines, allow_shrink=True, force=True)
             self._redraw_gutter()
             self._update_cursor_status()
             return
@@ -459,6 +492,8 @@ class TabsMixin:
             self.text.mark_set("insert", next_tab["insert"])
             self.text.see(next_tab["insert"])
             self._update_title()
+            total_lines = int(self.text.index("end-1c").split(".")[0])
+            self._sync_gutter_width(total_lines, allow_shrink=True, force=True)
             self._redraw_gutter()
             self._update_cursor_status()
         if len(self.doc_tabs) == 1:
@@ -468,6 +503,8 @@ class TabsMixin:
             self._sync_lock_state_for_current_file()
             self._sync_multifile_visibility()
             self._update_title()
+            total_lines = int(self.text.index("end-1c").split(".")[0])
+            self._sync_gutter_width(total_lines, allow_shrink=True, force=True)
             self._redraw_gutter()
             self._update_cursor_status()
         else:

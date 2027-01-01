@@ -109,6 +109,12 @@ class SettingsMixin:
                 "window_geometry": geom or self.settings.get("window_geometry", "569x640"),
                 "locked_files": persisted_locks,
                 "locked_markers": persisted_markers,
+                "gutter_compact_over_9k": bool(
+                    getattr(self, "gutter_compact_over_9k", False)
+                ),
+                "scrollbars_88_enabled": bool(
+                    getattr(self, "scrollbars_88_enabled", False)
+                ),
                 "cube_owners": dict(getattr(self, "_cube_owners", {})),
                 "cube_face_files": {
                     side: path

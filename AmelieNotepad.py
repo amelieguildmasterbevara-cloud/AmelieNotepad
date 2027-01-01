@@ -63,10 +63,8 @@ class AmelieNotepad(
         core_key = self._active_core_key()
         lit_hex, dim_hex = self.CORE_COLORS.get(core_key, (s["highlight_bg"], s["highlight_fg"]))
 
-        prot_bg = lit_hex if core_key == "cube2" else s["highlight_bg"]
-        prot_fg = dim_hex if core_key == "cube2" else s["highlight_fg"]
-        self.text.tag_configure("protected_hl", background=prot_bg, foreground=prot_fg)
-        self.text.tag_configure("protected_hl_blur", background=prot_bg, foreground=prot_fg)
+        self.text.tag_configure("protected_hl", background=s["highlight_bg"], foreground=s["highlight_fg"])
+        self.text.tag_configure("protected_hl_blur", background=s["highlight_bg"], foreground=s["highlight_fg"])
         active_bg, active_fg = (s["search_active_bg"], s["search_active_fg"]) if core_key == "cube1" else (lit_hex, dim_hex)
         self.text.tag_configure("search_active", background=active_bg, foreground=active_fg)
         self.text.tag_configure("search_hit", background=s["search_hit_bg"], foreground=s["search_hit_fg"])
@@ -231,6 +229,7 @@ class AmelieNotepad(
                 self._cube_face_files["FRONT"] = os.path.abspath(self.current_file)
 
         self._apply_core_theme_colors()
+        self._refresh_scroll_88_style()
         self._sync_multifile_visibility()
         self._circuit_pulse_on = True
 
