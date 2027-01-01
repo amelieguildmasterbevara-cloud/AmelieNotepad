@@ -224,17 +224,7 @@ class ProtectedMixin:
             self._bring_to_front()
         self.text.focus_set()
 
-        for i, (match_start, match_end) in enumerate(self.search_matches):
-            if self.text.compare(match_start, "<=", clicked_idx) and self.text.compare(clicked_idx, "<", match_end):
-                self.text.tag_remove("search_hit", match_start, match_end)
-                self.text.tag_remove("search_active", match_start, match_end)
-                self.search_matches.pop(i)
-                self.current_match_idx = -1
-                self._last_search_match = None
-                self._apply_protected_range(match_start, match_end)
-                self.text.mark_set("insert", match_start)
-                self.root.after_idle(self._reapply_protected_highlight)
-                return "break"
+        # Double-click promotes search matches so single-click drag stays normal.
 
         if self._is_click_inside_protected_geometry(event):
             _start, end = self.protected_range
@@ -299,4 +289,30 @@ class ProtectedMixin:
             except tk.TclError:
                 pass
         self._update_cursor_status()
+        return "break"
+
+    def _on_text_double_click(self, event):
+        clicked_idx = self.text.index(f"@{event.x},{event.y}")
+        if event.x >= self.text.winfo_width() - 4:
+            line_no = clicked_idx.split(".")[0]
+            clicked_idx = self.text.index(f"{line_no}.end")
+
+        matches = getattr(self, "search_matches", None) or []
+        for i, (match_start, match_end) in enumerate(matches):
+            if self.text.compare(match_start, "<=", clicked_idx) and self.text.compare(clicked_idx, "<", match_end):
+                self.text.tag_remove("search_hit", match_start, match_end)
+                self.text.tag_remove("search_active", match_start, match_end)
+                self.search_matches.pop(i)
+                self.current_match_idx = -1
+                self._last_search_match = None
+                self.is_dragging = False
+                self.drag_anchor = None
+                self._last_drag_idx = None
+                self._last_sel_range = (None, None)
+                self._drag_cleared_protected = False
+                self._apply_protected_range(match_start, match_end)
+                self.text.mark_set("insert", match_start)
+                self.root.after_idle(self._reapply_protected_highlight)
+                self._update_cursor_status()
+                return "break"
         return "break"

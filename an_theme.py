@@ -110,9 +110,10 @@ class ThemeMixin:
         self._refresh_pin_button_style()
         self._refresh_lock_button_style()
         self._refresh_cube_indicator_styles()
-        self._refresh_gutter_9k_style()
-        if hasattr(self, "_refresh_scroll_88_style"):
-            self._refresh_scroll_88_style()
+        if hasattr(self, "sync_toggle_lamps"):
+            self.sync_toggle_lamps()
+        if hasattr(self, "_apply_scrollbar_skin_88"):
+            self._apply_scrollbar_skin_88()
 
         self.top_hint.configure(bg=s["bg_panel"], fg=s["muted_fg"], font=self.ui_font)
         if hasattr(self, "sel_lbl") and self.sel_lbl.winfo_exists():
@@ -186,20 +187,43 @@ class ThemeMixin:
         self.root.after_idle(self._redraw_gutter)
         if save:
             self._save_settings()
-    def _refresh_gutter_9k_style(self):
-        btn = getattr(self, "gutter_9k_btn", None)
+    def _style_lamp_button(self, btn, label, is_on):
         if btn is None or not btn.winfo_exists():
             return
         s = self.skin
-        active = bool(getattr(self, "gutter_compact_over_9k", False))
         btn.configure(
-            text=">9k",
-            fg=s["accent"] if active else s["muted_fg"],
-            bg=s["bg_input"] if active else s["bg_panel"],
+            text=label,
+            fg=s["accent"] if is_on else s["muted_fg"],
+            bg=s["bg_input"] if is_on else s["bg_panel"],
             activebackground=s["bg_input"],
             activeforeground=s["accent"],
             font=self.ui_font,
+            highlightthickness=0,
         )
+
+    def _refresh_gutter_9k_style(self):
+        numbers_visible = not bool(getattr(self, "gutter_compact_over_9k", False))
+        self._style_lamp_button(getattr(self, "gutter_9k_btn", None), ">9k", numbers_visible)
+
+    def sync_toggle_lamps(self):
+        s = self.skin
+        scroll_on = bool(getattr(self, "scrollbars_88_enabled", False))
+        numbers_on = not bool(getattr(self, "gutter_compact_over_9k", False))
+        for btn, label, is_on in (
+            (getattr(self, "gutter_9k_btn", None), ">9k", numbers_on),
+            (getattr(self, "scroll_88_btn", None), "/ 88", scroll_on),
+        ):
+            if btn is None or not btn.winfo_exists():
+                continue
+            btn.configure(
+                text=label,
+                fg=s["accent"] if is_on else s["muted_fg"],
+                bg=s["bg_input"] if is_on else s["bg_panel"],
+                activebackground=s["bg_input"],
+                activeforeground=s["accent"],
+                font=self.ui_font,
+                highlightthickness=0,
+            )
 
     def _build_skin_menu(self):
         menu = tk.Menu(self.root, tearoff=0)

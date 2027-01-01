@@ -55,7 +55,7 @@ class EventsMixin:
         self.text.bind("<<Paste>>", self._paste_replace_protected)
         self.text.bind("<Control-Shift-V>", lambda e: self._paste_replace_protected(e, force_exact=True))
         self.text.bind("<ButtonPress-1>", self._on_text_mouse_down)
-        self.text.bind("<Double-Button-1>", lambda e: "break")
+        self.text.bind("<Double-Button-1>", self._on_text_double_click)
         self.text.bind("<Triple-Button-1>", lambda e: "break")
         self.text.bind("<B1-Motion>", self._on_text_mouse_drag)
         self.text.bind("<ButtonRelease-1>", self._on_text_mouse_up)

@@ -282,12 +282,15 @@ class MarkersMixin:
             total_lines = int(self.text.index("end-1c").split(".")[0])
             self._sync_gutter_width(total_lines, allow_shrink=True, force=True)
             self._redraw_gutter()
-        if hasattr(self, "gutter_9k_btn"):
+        if hasattr(self, "sync_toggle_lamps"):
+            self.sync_toggle_lamps()
+        elif hasattr(self, "gutter_9k_btn"):
             s = getattr(self, "skin", {})
+            visible = not hide
             self.gutter_9k_btn.config(
                 text=">9k",
-                fg=s.get("accent", "#ffaa00") if hide else s.get("muted_fg", "#888888"),
-                bg=s.get("bg_input", s.get("bg_panel", "#222222")) if hide else s.get("bg_panel", "#222222"),
+                fg=s.get("accent", "#ffaa00") if visible else s.get("muted_fg", "#888888"),
+                bg=s.get("bg_input", s.get("bg_panel", "#222222")) if visible else s.get("bg_panel", "#222222"),
             )
 
     def toggle_gutter_over_9k(self):

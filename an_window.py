@@ -547,7 +547,7 @@ class WindowMixin:
 
         if (w, h, x, y) != getattr(self, "_last_edge_rect", None):
             self._last_edge_rect = (w, h, x, y)
-            if edge in ("w", "n"):
+            if ("w" in edge) or ("n" in edge):
                 self.root.geometry(f"{w}x{h}+{x}+{y}")
             else:
                 self.root.geometry(f"{w}x{h}")

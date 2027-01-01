@@ -18,6 +18,23 @@ class UiMixin:
         self._edge_bars["w"].pack(side=tk.LEFT, fill=tk.Y)
         self._edge_bars["e"].pack(side=tk.RIGHT, fill=tk.Y)
 
+        corner_size = 6
+        self._corner_bars = {
+            "nw": tk.Frame(self.root, width=corner_size, height=corner_size, cursor="size_nw_se", **edge_cfg),
+            "ne": tk.Frame(self.root, width=corner_size, height=corner_size, cursor="size_ne_sw", **edge_cfg),
+            "sw": tk.Frame(self.root, width=corner_size, height=corner_size, cursor="size_ne_sw", **edge_cfg),
+            "se": tk.Frame(self.root, width=corner_size, height=corner_size, cursor="size_nw_se", **edge_cfg),
+        }
+        self._corner_bars["nw"].place(relx=0.0, rely=0.0, anchor="nw")
+        self._corner_bars["ne"].place(relx=1.0, rely=0.0, anchor="ne")
+        self._corner_bars["sw"].place(relx=0.0, rely=1.0, anchor="sw")
+        self._corner_bars["se"].place(relx=1.0, rely=1.0, anchor="se")
+        for corner, bar in self._corner_bars.items():
+            bar.lift()
+            bar.bind("<ButtonPress-1>", lambda e, k=corner: (self._begin_edge_resize(k, e), e.widget.grab_set())[0])
+            bar.bind("<B1-Motion>", self._drag_edge_resize)
+            bar.bind("<ButtonRelease-1>", self._end_edge_resize)
+
         for edge, bar in self._edge_bars.items():
             bar.bind("<ButtonPress-1>", lambda e, k=edge: (self._begin_edge_resize(k, e), e.widget.grab_set())[0])
             bar.bind("<B1-Motion>", self._drag_edge_resize)
@@ -385,16 +402,17 @@ class UiMixin:
             return
         s = self.skin
         active = bool(getattr(self, "scrollbars_88_enabled", False))
-        btn.config(
-            text="/ 88",
-            fg=s["accent"] if active else s["muted_fg"],
-            bg=s["bg_input"] if active else s["bg_panel"],
-            activebackground=s["bg_input"],
-            activeforeground=s["accent"],
-            highlightthickness=1 if active else 0,
-            highlightbackground=s["accent"] if active else s["border"],
-            highlightcolor=s["accent"] if active else s["border"],
-        )
+        if hasattr(self, "_style_lamp_button"):
+            self._style_lamp_button(btn, "/ 88", active)
+        else:
+            btn.config(
+                text="/ 88",
+                fg=s["accent"] if active else s["muted_fg"],
+                bg=s["bg_input"] if active else s["bg_panel"],
+                activebackground=s["bg_input"],
+                activeforeground=s["accent"],
+                highlightthickness=0,
+            )
         self._apply_scrollbar_skin_88()
     def _apply_saved_scrollbars_88(self):
         self._apply_scrollbar_skin_88()
@@ -408,7 +426,10 @@ class UiMixin:
             yscrollcommand=self._on_text_yscroll_88,
             xscrollcommand=h_scroll.set if h_scroll else "",
         )
-        self._refresh_scroll_88_style()
+        if hasattr(self, "sync_toggle_lamps"):
+            self.sync_toggle_lamps()
+        else:
+            self._refresh_scroll_88_style()
 
     def toggle_scrollbars_88(self):
         self.scrollbars_88_enabled = not bool(getattr(self, "scrollbars_88_enabled", False))
